@@ -193,7 +193,11 @@ on:
           apps need, so it can differ from a Windows container that has more
           apps installed. Example: Tests-TestLibraries, whose codeunit 130011
           "Backup Management" subscribes to GetDatabaseTableTriggerSetup and
-          so changes those results. A name that matches no app in the
+          so changes those results. Data Archive does the same for deletes.
+          With these apps, ModifyAll and DeleteAll go row by row, so one whose
+          filter matches no row is not refused for a missing Modify or Delete
+          permission (issue #234). A BcContainerHelper container made with
+          includeTestToolkit has both apps; list both to match it. A name that matches no app in the
           artifact fails the job. Names are not case-sensitive. Each app that
           is not already installed in the database costs a publish at boot:
           Tests-TestLibraries ships no precompiled code and takes about 17s.
