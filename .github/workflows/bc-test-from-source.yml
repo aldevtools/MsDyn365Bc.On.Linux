@@ -743,6 +743,14 @@ jobs:
           fi
           export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
           mkdir -p "$DOCKER_CONFIG"
+          # A job-local DOCKER_CONFIG hides CLI plugins installed under
+          # ~/.docker/cli-plugins — docker compose among them. GH-hosted
+          # runners ship compose as a PATH binary too, self-hosted runners
+          # often only have the plugin, so carry the plugins over.
+          if [ -d "$HOME/.docker/cli-plugins" ]; then
+            mkdir -p "$DOCKER_CONFIG/cli-plugins"
+            cp -a "$HOME/.docker/cli-plugins/." "$DOCKER_CONFIG/cli-plugins/"
+          fi
           echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
           printf '%s' "$REGISTRY_PASSWORD" | docker login "$registry" -u "$REGISTRY_USERNAME" --password-stdin
 
@@ -1494,8 +1502,28 @@ jobs:
       - name: Back up the BC database
         if: ${{ inputs.backup_database }}
         working-directory: bc-linux
+        env:
+          AUTH: "BCRUNNER:Admin123!"
         run: |
           mkdir -p ../database
+          # The Test Runner Extension must not ride along in the backup: an
+          # older backup would keep an older extension, and its API — not the
+          # image's — would answer run-tests.sh. Uninstall and unpublish it
+          # with BC's own dev endpoint; every restore then publishes the
+          # image's current extension again (run-tests.sh publishes it when
+          # its API is missing, and its install codeunit owns the encryption
+          # key again). Nothing publishes against the extension, so nothing
+          # blocks the unpublish. HTTP 404 = not published, nothing to do.
+          APP_ID=$(docker compose exec -T bc python3 -c 'import zipfile,re; m=zipfile.ZipFile("/bc/testrunner/TestRunner.app").read("NavxManifest.xml").decode("utf-8-sig"); print(re.search("Id=\"([^\"]+)\"", m).group(1))')
+          [ -n "$APP_ID" ] || { echo "::error::could not read the Test Runner Extension app id from /bc/testrunner/TestRunner.app"; exit 1; }
+          DEV="http://localhost:${BC_DEV_PORT}/BC/dev"
+          HTTP=$(curl -s -o /dev/null -w "%{http_code}" -u "$AUTH" \
+            -X DELETE "${DEV}/apps/${APP_ID}?SchemaUpdateMode=synchronize")
+          if [ "$HTTP" != "200" ] && [ "$HTTP" != "204" ] && [ "$HTTP" != "404" ]; then
+            echo "::error::dev endpoint returned HTTP $HTTP removing the Test Runner Extension (app $APP_ID) before the backup"
+            exit 1
+          fi
+          echo "Test Runner Extension ($APP_ID) removed from the database (HTTP $HTTP)"
           docker compose exec -T -e DB="${BC_DATABASE:-CRONUS}" sql bash -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -C -No -b -Q "BACKUP DATABASE [$DB] TO DISK=N'"'"'/var/opt/mssql/data/database.bak'"'"' WITH COPY_ONLY, COMPRESSION, INIT"'
           # tmpfs: docker cp cannot read it, stream the file instead
           docker compose exec -T sql cat /var/opt/mssql/data/database.bak > ../database/database.bak
