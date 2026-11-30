@@ -40,6 +40,7 @@
 #   scripts/ci-lock.sh acquire-slot <base> --slots N [--wait-minutes N] [--max-hold-minutes N]
 #   scripts/ci-lock.sh release <name>
 #   scripts/ci-lock.sh status  <name>
+#   scripts/ci-lock.sh slot-env <slot>          (prints the slot's port table)
 #
 # `acquire-slot` takes the first free stack of a pool of N: slot 0 is <base>,
 # slot k is <base>-k, the same names a fixed instance_slot uses, so fixed and
@@ -313,21 +314,32 @@ pid=$$"
     done
 }
 
-# The stack a slot stands for, for the steps after acquire-slot. Slot k moves
-# every published port by k*100 (docker-compose.yml's defaults at slot 0).
+# The port table a slot stands for, in $GITHUB_ENV form. Slot k moves every
+# published port by k*100 (docker-compose.yml's defaults at slot 0). This is
+# the ONE place that maps a slot to ports. Its callers:
+#   - write_slot_env below (pooled jobs, inside acquire-slot)
+#   - the "Resolve the container stack ports" step of bc-test-from-source.yml
+#   - the same step of bc-test-prebuilt.yml (fixed slots, via `slot-env`)
+# Add a new port HERE ONLY — a port a caller still sets by hand is exactly
+# what collides between pooled jobs on one machine.
+slot_ports() {
+    local off=$(( $1 * 100 ))
+    echo "SQL_PORT=$(( 11433 + off ))"
+    echo "BC_DEV_PORT=$(( 7049 + off ))"
+    echo "BC_ODATA_PORT=$(( 7048 + off ))"
+    echo "BC_API_PORT=$(( 7052 + off ))"
+    echo "BC_MGMT_PORT=$(( 7045 + off ))"
+    echo "BC_CLIENT_PORT=$(( 7085 + off ))"
+    echo "BC_WEBCLIENT_PORT=$(( 8080 + off ))"
+}
+
 write_slot_env() {
-    local slot="$1" project="$2" off=$(( $1 * 100 ))
-    echo "ci-lock: slot $slot → project $project, dev endpoint $(( 7049 + off ))"
+    local slot="$1" project="$2"
+    echo "ci-lock: slot $slot → project $project, dev endpoint $(( 7049 + slot * 100 ))"
     [ -n "${GITHUB_ENV:-}" ] || return 0
     {
         echo "COMPOSE_PROJECT_NAME=$project"
-        echo "SQL_PORT=$(( 11433 + off ))"
-        echo "BC_DEV_PORT=$(( 7049 + off ))"
-        echo "BC_ODATA_PORT=$(( 7048 + off ))"
-        echo "BC_API_PORT=$(( 7052 + off ))"
-        echo "BC_MGMT_PORT=$(( 7045 + off ))"
-        echo "BC_CLIENT_PORT=$(( 7085 + off ))"
-        echo "BC_WEBCLIENT_PORT=$(( 8080 + off ))"
+        slot_ports "$slot"
     } >> "$GITHUB_ENV"
 }
 
@@ -380,6 +392,15 @@ main() {
     [ $# -ge 2 ] || usage
     local cmd="$1" name="$2"; shift 2
 
+    # slot-env is a pure port computation: no lease directory, and it must
+    # answer even with locking disabled, because the workflows call it for
+    # fixed slots too, where no lease exists yet.
+    if [ "$cmd" = "slot-env" ]; then
+        case "$name" in ''|*[!0-9]*) echo "ci-lock: slot-env needs a whole slot number, got '$name'" >&2; usage ;; esac
+        slot_ports "$name"
+        return 0
+    fi
+
     # Keep the lease filename to something a filesystem is guaranteed to
     # accept: the caller builds the name from a compose project name, which
     # may carry anything a directory basename can.
@@ -406,6 +427,7 @@ main() {
         acquire-slot) cmd_acquire slot "$name" "$@" ;;
         release) cmd_release "$name" ;;
         status)  cmd_status  "$name" ;;
+        slot-env) slot_ports "$name" ;;   # handled above, reached only when disabled
         *) echo "ci-lock: unknown command '$cmd'" >&2; usage ;;
     esac
 }
