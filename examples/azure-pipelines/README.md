@@ -105,7 +105,7 @@ bc-linux repo.
 - **Multiple BC versions**: convert the single job into a matrix using a
   `strategy.matrix:` block. Make `BC_VERSION` a matrix variable.
 - **Different artifact source**: pre-populate
-  `$(Pipeline.Workspace)/artifact-cache/$(BC_VERSION)` yourself before the
+  `$(Pipeline.Workspace)/artifact-cache/$(BC_VERSION)-$(BC_COUNTRY)` yourself before the
   download step (or skip the download step altogether).
 - **Multiple test apps with shared symbols**: build production apps first,
   copy their `.app` outputs into each test app's `.alpackages/` directory

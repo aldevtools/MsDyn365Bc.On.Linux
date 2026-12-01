@@ -76,8 +76,9 @@ env:
   # (e.g. /var/cache/bc-artifacts) and the ~2 GB download is skipped entirely
   # whenever that directory already holds the same resolved build. Concurrent
   # jobs are safe — download-artifacts.sh locks the directory, so the second
-  # job waits and then hits the cache the first one wrote. Budget ~3.1 GB per
-  # BC version kept.
+  # job waits and then hits the cache the first one wrote. Each BC version
+  # and country gets its own subfolder, <dir>/<version>-<country>; budget
+  # ~3.1 GB per version and country kept.
   #
   # This is NOT actions/cache: nothing is uploaded or downloaded through
   # GitHub's cache service, it is just a directory that happens to survive.
@@ -119,7 +120,7 @@ jobs:
           # into, it sees an empty directory and re-downloads 2 GB inside the
           # container instead of using the warm cache.
           : "${ARTIFACT_CACHE_DIR:=$GITHUB_WORKSPACE/artifact-cache}"
-          BC_ARTIFACTS_DIR="$ARTIFACT_CACHE_DIR/$BC_VERSION"
+          BC_ARTIFACTS_DIR="$ARTIFACT_CACHE_DIR/$BC_VERSION-$BC_COUNTRY"
           echo "BC_ARTIFACTS_DIR=$BC_ARTIFACTS_DIR" >> "$GITHUB_ENV"
           mkdir -p "$BC_ARTIFACTS_DIR"
           (
