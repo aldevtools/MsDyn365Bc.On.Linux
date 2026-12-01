@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/tools/PatchNclTestPage/BcLinuxStringCompare.cs" Link="BcLinuxStringCompare.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- On Windows, compare with NLS (what BC on Windows uses), not ICU. Ignored elsewhere. -->
+    <RuntimeHostConfigurationOption Include="System.Globalization.UseNls" Value="true" />
+  </ItemGroup>
+</Project>

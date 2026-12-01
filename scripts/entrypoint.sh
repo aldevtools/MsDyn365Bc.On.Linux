@@ -585,15 +585,15 @@ if [ -f /bc/tools/patcher/PatchNclTestPage.dll ]; then
     log_step "Patched Nav.Ncl.dll (DateFormula values compare as different when their units differ)"
     # Temporary table sort order: CollationAwareStringComparer uses the database collation's
     # culture. NLS on Windows gives the hyphen and the apostrophe no weight at the first level, ICU
-    # here sorts them before letters, so a temporary table put A-B before AB (issue #222). Same
-    # failure rule as above.
+    # here sorts them before letters, so a temporary table put A-B before AB (issue #222). NLS also
+    # compares Æ as AE and ß as ss; ICU kept a difference (issue #239). Same failure rule as above.
     SC_PATCH_OUT=$($PATCHER stringcompare "$SERVICE_DIR/Microsoft.Dynamics.Nav.Ncl.dll" 2>&1) && SC_PATCH_RC=0 || SC_PATCH_RC=$?
-    echo "$SC_PATCH_OUT" | tail -2
+    echo "$SC_PATCH_OUT" | tail -3
     if [ "$SC_PATCH_RC" != "0" ]; then
         log_step "ERROR: temporary table sort order patch for Nav.Ncl.dll failed (exit $SC_PATCH_RC)"
         exit 1
     fi
-    log_step "Patched Nav.Ncl.dll (temporary tables sort the hyphen and the apostrophe as on Windows)"
+    log_step "Patched Nav.Ncl.dll (temporary tables compare punctuation, Æ and ß as on Windows)"
     # [HttpClientHandler] in a test codeunit: BC only calls the handler when the topology says
     # "local environment", and Patch #9's topology says no (issue #192). This one read answers
     # yes, as StandardServiceTopology does on Windows. Same failure rule as above.
@@ -945,6 +945,12 @@ else
 fi
 
 SQLCMD_DB="sqlcmd -S $SQL_SERVER -U $BC_DB_USER -P $BC_DB_PASSWORD -d $BC_DATABASE -C -No"
+
+# The database collation decides how a normal table compares text, and BC builds the temporary
+# table comparer from it (PatchNclTestPage stringcompare, issues #222 and #239). Logged so a
+# report about sort order can be checked against it.
+DB_COLLATION=$($SQLCMD -h -1 -W -Q "SET NOCOUNT ON; SELECT CONVERT(nvarchar(128), DATABASEPROPERTYEX(N'$BC_DATABASE', 'Collation'))" 2>/dev/null | head -1)
+log_step "Database collation: ${DB_COLLATION:-unknown}"
 
 # Encryption key
 $SQLCMD_DB -Q "

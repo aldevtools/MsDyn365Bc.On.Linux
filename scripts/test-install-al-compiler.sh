@@ -34,16 +34,28 @@ exit 1
 EOF
 # records the fds it inherits: a child that keeps the lock fd open would
 # hold the lock after the install exits
-cat > "$work/bin/dotnet" <<EOF
+# With FAKE_TOOL set it acts like `dotnet tool install --tool-path` for a
+# package that is a dotnet tool (BC 27): the alc it installs prints its version.
+cat > "$work/bin/dotnet" <<'EOF'
 #!/bin/bash
-ls /proc/\$\$/fd >> "$work/dotnet-fds"
-exit 1
+ls /proc/$$/fd >> "$WORK/dotnet-fds"
+[ -n "${FAKE_TOOL:-}" ] && [ "$1 $2" = "tool install" ] || exit 1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tool-path) path=$2; shift ;;
+    --version) ver=$2; shift ;;
+  esac
+  shift
+done
+d="$path/.store/microsoft.dynamics.businesscentral.development.tools.linux/$ver/x/$ver/tools/net8.0/any"
+mkdir -p "$d"; sleep 1
+printf '#!/bin/bash\necho alc %s\n' "$ver" > "$d/alc"; chmod +x "$d/alc"
 EOF
 chmod +x "$work/bin/curl" "$work/bin/dotnet"
 
 install() {
   mkdir -p "$work/job$1"
-  HOME="$work/home" PATH="$work/bin:$PATH" RUNNER_TEMP="$work/job$1" \
+  WORK="$work" HOME="$work/home" PATH="$work/bin:$PATH" RUNNER_TEMP="$work/job$1" \
     bash "$here/install-al-compiler.sh" 28.3 "${2:-17.0.34.45391}" > "$work/out.$1" 2> "$work/err.$1"
 }
 
@@ -97,6 +109,33 @@ if [ -n "$w7" ] && [ "$w7" != "$w8" ] \
   echo "ok   each job gets its own AL wrapper"
 else
   echo "FAIL two jobs share one AL wrapper ($w7, $w8)"; fail=1
+fi
+
+# BC 27: the compiler is a dotnet tool. Two jobs installing different
+# versions at once each get their own version, and a later install of a
+# third version does not remove or repoint an earlier job's compiler
+# (issue #230).
+wrapper() { sed -n 's/^AL_BIN_DIR=//p' "$work/out.$1"; }
+tool_install() { FAKE_TOOL=1 install "$@"; }
+tool_install 9 16.0.1.1 & tool_install 10 16.2.3.4 & wait
+tool_install 11 16.9.9.9
+if [ "$("$(wrapper 9)/AL" compile)" = "alc 16.0.1.1" ] \
+   && [ "$("$(wrapper 10)/AL" compile)" = "alc 16.2.3.4" ] \
+   && [ "$("$(wrapper 11)/AL" compile)" = "alc 16.9.9.9" ]; then
+  echo "ok   BC 27 tool installs of different versions stay separate"
+else
+  echo "FAIL BC 27 tool installs of different versions replaced each other"
+  cat "$work/err.9" "$work/err.10" "$work/err.11"; fail=1
+fi
+
+tool_install 12 16.0.1.1 & tool_install 13 16.0.1.1 & wait
+if [ "$("$(wrapper 12)/AL")" = "alc 16.0.1.1" ] \
+   && [ "$("$(wrapper 13)/AL")" = "alc 16.0.1.1" ] \
+   && [ "$("$(wrapper 9)/AL")" = "alc 16.0.1.1" ]; then
+  echo "ok   BC 27 tool installs of one version share it safely"
+else
+  echo "FAIL BC 27 tool installs of one version broke each other"
+  cat "$work/err.12" "$work/err.13"; fail=1
 fi
 
 exit $fail

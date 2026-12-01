@@ -657,6 +657,13 @@ procedure. Pass cases are self-closing. Failures use `<failure
 message="...">` with the BC error message in the attribute and the full
 AL call stack in the body. Skipped tests use `<skipped/>`.
 
+`scripts/junit-report.py` turns those files into the job summary's test report
+and the per-failure annotations (input `test_report`, on by default). It parses
+the call stack after `AL Callstack:` (altool runner) and after `Call stack:`
+(websocket runner, frames indented); a new runner or a changed body format has
+to keep one of those headers, or extend `_STACK_HEADER` and add a fixture to
+`scripts/test-junit-report.py`.
+
 ### Things not to break
 
 - **The altool hub's empty-name result is a rollup, not a test.** BC's
@@ -976,13 +983,13 @@ in AL where Windows has `\\`. Smoke codeunit 70084 guards it.
 | `newline` | `Environment.NewLine` → CRLF; `StringBuilder.AppendLine`; `new XmlWriterSettings`, `StreamWriter`, `StringWriter` get `NewLine`/`NewLineChars` CRLF; `new XmlTextWriter(path, enc)` and `XDocument.Save(Stream, SaveOptions)` go through a helper |
 | `encoding` | every `Encoding.GetEncoding(int)` → a helper that treats 0 as 1252 |
 | `uri` | `new Uri(string)` in `NavHttpRequestMessage` / `NavHttpClient` refuses a leading `/` |
-| `culture` | every `CultureInfo.GetCultureInfo(...)` and `new CultureInfo(...)` result goes through `BcLinuxCulture` (U+202F → plain space, da-DK short date, de-DE/es-ES month abbreviations — issue #134; the da-DK time separator, es-ES/nl-NL short dates, en-GB/sv-SE long dates and sv-SE/nb-NO minus sign — issue #157); the "Time Zone" table's `GetSystemTimeZones()` call returns `BcLinuxTimeZones`' 144 Windows zones (issue #132) |
+| `culture` | every `CultureInfo.GetCultureInfo(...)` and `new CultureInfo(...)` result goes through `BcLinuxCulture` (U+202F → plain space, da-DK short date, de-DE/es-ES month abbreviations — issue #134, da-DK/sv-SE/nb-NO — issue #232; the da-DK time separator, es-ES/nl-NL short dates, en-GB/sv-SE long dates and sv-SE/nb-NO minus sign — issue #157); the "Time Zone" table's `GetSystemTimeZones()` call returns `BcLinuxTimeZones`' 144 Windows zones (issue #132) |
 
 Not text, but in the same Step 2b block: `filetable` (issue #199). The File virtual table's Path field is Code[98], so BC upper-cases `/tmp/x/` to `/TMP/X/`; NTFS ignores the case, Linux did not, and the table was empty. `new DirectoryInfo` in `FileDataProvider.GetItemsInTheDirectory` and `Path.Combine` in `GetBlobContent` go through `BcLinuxFileTable`, which finds each folder part ignoring case. The Path field keeps the upper-cased value, as on Windows. Smoke codeunit 70077 guards it.
 
 Also in that block: `dateformula` (issue #207). BC stores a formula's unit as a control character (1D is `1` + U+0002, 1M is `1` + U+0005) and `NavStringValue.CompareTo` uses the session culture. ICU ignores control characters, so 1M and 1D compared equal and the filter `'1M|1D'` lost a term. The command adds a `CompareTo(NavStringValue)` override to `NavDateFormula` that breaks a tie ordinally, so Text and Code values are not affected. Smoke codeunit 70078 guards it.
 
-Also in that block: `stringcompare` (issue #222). Temporary tables and their filters compare Code and Text keys with `CollationAwareStringComparer`, which uses the database collation culture's `CompareInfo` (not the session language). NLS on Windows and ICU here order ASCII punctuation differently, and NLS gives the hyphen and the apostrophe no weight at the first level, as SQL Server does for a normal table. So a temporary table put `A-B` before `AB`, and `_B` before `!B`. The command rewrites the one `CompareInfo.Compare` call in `CollationAwareStringComparer.Compare` to `BcLinuxStringCompare`, which maps each punctuation character to the Windows rank and handles the two ignored characters. Both orders come from corpus codeunit 95572, measured on Windows BC 27.5 and 29.0. Values with no ASCII punctuation are compared as before. Letters, digits and non-ASCII text keep ICU's order, so `ä`/`å` and the other language-specific differences remain (issue #114). `NavStringValue.CompareTo`, AL's session-culture text comparison, is not changed: it was not measured against Windows. Smoke codeunit 70082 guards it.
+Also in that block: `stringcompare` (issue #222). Temporary tables and their filters compare Code and Text keys with `CollationAwareStringComparer`, which uses the database collation culture's `CompareInfo` (not the session language). NLS on Windows and ICU here order ASCII punctuation differently, and NLS gives the hyphen and the apostrophe no weight at the first level, as SQL Server does for a normal table. So a temporary table put `A-B` before `AB`, and `_B` before `!B`. The command rewrites the one `CompareInfo.Compare` call in `CollationAwareStringComparer.Compare` to `BcLinuxStringCompare`, which maps each punctuation character to the Windows rank and handles the two ignored characters. Both orders come from corpus codeunit 95572, measured on Windows BC 27.5 and 29.0. Values with no ASCII punctuation are compared as before. The same helper writes out the five letters NLS expands (issue #239): `Æ`/`æ` as AE/ae, `ß` as ss, `Œ`/`œ` as OE/oe. NLS and SQL Server compare `Ærø` and `AErø` as equal, and `Straße` and `Strasse`, so the next key field decides their order; ICU sorts them as the two letters too but keeps a difference at a lower level. The list is the EXPANSION table of Microsoft's "Windows 10 Sorting Weight Table" (download 10921), which also has `Þ` as TH, `Ĳ` as IJ and the fi ligatures; those are not written out, because ICU gives `Þ` its own letter and nothing was measured for them. The patch also routes `CollationAwareStringComparer.GetHashCode`'s `CompareInfo.GetHashCode` call through the helper, so values that now compare equal hash equal in a temporary table's unique index. `tests/string-compare` checks the cases: on Windows against NLS (`UseNls`), on Linux against the helper (`test-string-compare.yml`). The entrypoint logs the database collation after the restore. Other letters, digits and non-ASCII text keep ICU's order, so `ä`/`å` and the other language-specific differences remain (issue #114). `NavStringValue.CompareTo`, AL's session-culture text comparison, is not changed: it was not measured against Windows. Smoke codeunit 70082 guards it.
 
 The OEM half of `TextEncoding::MSDos` lives in `src/StartupHook/kernel32_stubs.c`
 (`OemToCharBuffA` / `CharToOemBuffA`): code page 437 ↔ 1252 tables. BC builds its own MSDos
@@ -1020,7 +1027,11 @@ Things that bit, so they stay fixed:
 - **The time zone list and the month names are Windows data, measured, not derived.** The
   zones come from .NET in `mcr.microsoft.com/windows/servercore:ltsc2025` 10.0.26100.33650,
   the OS build of the official BC containers; the month names from NLS on Windows Server
-  2025, and only the cultures a BC Windows run confirmed (de-DE, es-ES) are set. Don't
+  2025, and only the cultures a BC Windows run confirmed are set (de-DE, es-ES; da-DK,
+  sv-SE, nb-NO). For the last three a BC Windows run confirmed one or two months each and
+  the full lists are NLS on Windows Server 2025/2022, which agrees with every measured month.
+  `AbbreviatedMonthGenitiveNames` is set separately because format 7 (`MMM d, yyyy`) uses it:
+  nb-NO's genitive `mar.` is what BC prints, its plain name is `mar`. Don't
   generate either from ICU or from `TryConvertIanaIdToWindowsId`: CLDR's Windows mapping has
   no display names and does not follow a Windows build's set of zones.
 - **Use the raw xunit XML as the Windows reference, not the corpus's `failures.tsv`.** The
