@@ -74,7 +74,7 @@ AL_BIN_DIR=$(mktemp -d "${RUNNER_TEMP:-${AGENT_TEMPDIRECTORY:-${TMPDIR:-/tmp}}}/
 
 # Every install path below converges on one of these two wrapper shapes,
 # so downstream steps (`AL compile ...`) never need to know whether alc
-# came from a dotnet global tool cache, a directly-extracted .Linux nupkg,
+# came from a per-version dotnet tool install, a directly-extracted .Linux nupkg,
 # or the base-package fallback. The v16 dotnet tool ships AL.dll which
 # routes the `compile` subcommand; raw alc doesn't accept it — both
 # wrappers strip it.
@@ -146,18 +146,32 @@ extract_nupkg() {
   touch "$2/.complete"
 }
 
-# --- Attempt 1: dotnet global tool (BC 27 / v16 packages ship with
+# --- Attempt 1: dotnet tool (BC 27 / v16 packages ship with
 # DotnetToolSettings.xml and install correctly this way). BC 28+ dropped
 # the tool manifest — the package is now a plain library nupkg and
 # `dotnet tool install` rejects it; fall through to extraction below.
-if dotnet tool install -g \
-    Microsoft.Dynamics.BusinessCentral.Development.Tools.Linux \
-    --version "$AL_TOOL" >&2 9>&- \
-|| dotnet tool update -g \
-    Microsoft.Dynamics.BusinessCentral.Development.Tools.Linux \
-    --version "$AL_TOOL" >&2 9>&-; then
-  echo "Installed as dotnet global tool" >&2
-  ALC_PATH=$(find "$HOME/.dotnet/tools/.store/$LINUX_PKG" -type f -name alc 2>/dev/null | sort | tail -1)
+#
+# Installed with --tool-path into a folder of its own per AL version, not
+# with -g (issue #230). A global tool is one install per user in
+# ~/.dotnet/tools, so a job installing another version replaced the folder
+# an earlier job's wrapper pointed at. A version's folder is never touched
+# by an install of another version, and the .complete mark (written under
+# the lock) makes a second job with the same version reuse it.
+TOOL_PATH="$HOME/.al-tool-cache/${AL_TOOL}-tool"
+if [ ! -f "$TOOL_PATH/.complete" ]; then
+  rm -rf "$TOOL_PATH"
+  if dotnet tool install --tool-path "$TOOL_PATH" \
+      Microsoft.Dynamics.BusinessCentral.Development.Tools.Linux \
+      --version "$AL_TOOL" >&2 9>&-; then
+    touch "$TOOL_PATH/.complete"
+    echo "Installed as dotnet tool in $TOOL_PATH" >&2
+  else
+    rm -rf "$TOOL_PATH"
+  fi
+fi
+if [ -f "$TOOL_PATH/.complete" ]; then
+  # Only this exact version's store folder: never another version's alc.
+  ALC_PATH=$(find "$TOOL_PATH/.store/$LINUX_PKG/$AL_TOOL" -type f -name alc 2>/dev/null | sort | tail -1)
   if [ -n "$ALC_PATH" ]; then
     AL_TOOL_DIR=$(dirname "$ALC_PATH")
     write_native_wrapper "$AL_TOOL_DIR"
