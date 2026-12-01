@@ -274,7 +274,24 @@ jobs:
           mkdir -p symbols
           python3 scripts/stage-symbols.py --app-json extensions/smoke-test/app.json \
             --artifact-dir "$BC_ARTIFACTS_DIR" --out-dir symbols
+          # Compile the smoke test the way test-versions.yml does through
+          # bc-test-from-source.yml. app.json carries a placeholder runtime
+          # ("14.0") that the matrix replaces with runtime_version: auto, and
+          # the DotNet declarations need the service tier and the web client
+          # refs as probing paths. Without both, this step failed from
+          # 2026-10-28 on with AL0185/AL0451 (DotNet) and AL0666 (runtime).
+          RUNTIME=$(python3 scripts/resolve-al-tool-version.py "$BC_VERSION" --runtime)
+          python3 - extensions/smoke-test/app.json "$RUNTIME" <<'PYEOF'
+          import sys, json, pathlib
+          p = pathlib.Path(sys.argv[1])
+          d = json.loads(p.read_text())
+          d["runtime"] = sys.argv[2]
+          p.write_text(json.dumps(d, indent=2) + "\n")
+          PYEOF
+          SVC=$(ls -d "$BC_ARTIFACTS_DIR/platform/ServiceTier/PFiles64/Microsoft Dynamics NAV/"*/Service)
+          REFS=$(ls -d "$BC_ARTIFACTS_DIR/platform/WebClient/PFiles/Microsoft Dynamics NAV/"*/"Web Client/WebPublish/refs")
           "$AL_BIN_DIR/AL" /project:"$PWD/extensions/smoke-test" /packagecachepath:"$PWD/symbols" \
+                 /define:SMOKE "/assemblyprobingpaths:$SVC;$REFS" \
                  /out:"$PWD/smoke-test.app"
           docker compose cp smoke-test.app bc:/tmp/smoke-test.app
           docker compose exec -T bc sh -c '
