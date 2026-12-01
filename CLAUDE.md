@@ -976,7 +976,7 @@ in AL where Windows has `\\`. Smoke codeunit 70084 guards it.
 | `newline` | `Environment.NewLine` → CRLF; `StringBuilder.AppendLine`; `new XmlWriterSettings`, `StreamWriter`, `StringWriter` get `NewLine`/`NewLineChars` CRLF; `new XmlTextWriter(path, enc)` and `XDocument.Save(Stream, SaveOptions)` go through a helper |
 | `encoding` | every `Encoding.GetEncoding(int)` → a helper that treats 0 as 1252 |
 | `uri` | `new Uri(string)` in `NavHttpRequestMessage` / `NavHttpClient` refuses a leading `/` |
-| `culture` | every `CultureInfo.GetCultureInfo(...)` and `new CultureInfo(...)` result goes through `BcLinuxCulture` (U+202F → plain space, da-DK short date, de-DE/es-ES month abbreviations — issue #134; the da-DK time separator, es-ES/nl-NL short dates, en-GB/sv-SE long dates and sv-SE/nb-NO minus sign — issue #157); the "Time Zone" table's `GetSystemTimeZones()` call returns `BcLinuxTimeZones`' 144 Windows zones (issue #132) |
+| `culture` | every `CultureInfo.GetCultureInfo(...)` and `new CultureInfo(...)` result goes through `BcLinuxCulture` (U+202F → plain space, da-DK short date, de-DE/es-ES month abbreviations — issue #134, da-DK/sv-SE/nb-NO — issue #232; the da-DK time separator, es-ES/nl-NL short dates, en-GB/sv-SE long dates and sv-SE/nb-NO minus sign — issue #157); the "Time Zone" table's `GetSystemTimeZones()` call returns `BcLinuxTimeZones`' 144 Windows zones (issue #132) |
 
 Not text, but in the same Step 2b block: `filetable` (issue #199). The File virtual table's Path field is Code[98], so BC upper-cases `/tmp/x/` to `/TMP/X/`; NTFS ignores the case, Linux did not, and the table was empty. `new DirectoryInfo` in `FileDataProvider.GetItemsInTheDirectory` and `Path.Combine` in `GetBlobContent` go through `BcLinuxFileTable`, which finds each folder part ignoring case. The Path field keeps the upper-cased value, as on Windows. Smoke codeunit 70077 guards it.
 
@@ -1020,7 +1020,11 @@ Things that bit, so they stay fixed:
 - **The time zone list and the month names are Windows data, measured, not derived.** The
   zones come from .NET in `mcr.microsoft.com/windows/servercore:ltsc2025` 10.0.26100.33650,
   the OS build of the official BC containers; the month names from NLS on Windows Server
-  2025, and only the cultures a BC Windows run confirmed (de-DE, es-ES) are set. Don't
+  2025, and only the cultures a BC Windows run confirmed are set (de-DE, es-ES; da-DK,
+  sv-SE, nb-NO). For the last three a BC Windows run confirmed one or two months each and
+  the full lists are NLS on Windows Server 2025/2022, which agrees with every measured month.
+  `AbbreviatedMonthGenitiveNames` is set separately because format 7 (`MMM d, yyyy`) uses it:
+  nb-NO's genitive `mar.` is what BC prints, its plain name is `mar`. Don't
   generate either from ICU or from `TryConvertIanaIdToWindowsId`: CLDR's Windows mapping has
   no display names and does not follow a Windows build's set of zones.
 - **Use the raw xunit XML as the Windows reference, not the corpus's `failures.tsv`.** The

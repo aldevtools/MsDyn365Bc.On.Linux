@@ -18,6 +18,9 @@ using System.Globalization;
 ///  * de-DE, es-ES: the abbreviated month names ("MMM", which Format(Date, 0, 7) uses) differ
 ///    (issue #134). Windows: Jan Feb Mrz ... / ene. feb. mar. ...; ICU: Jan. Feb. März ... /
 ///    ene feb mar ... sept .... Only the two cultures whose Windows values were measured are set.
+///  * da-DK, sv-SE, nb-NO (issue #232): the same. Windows: jan feb mar ... maj ... dec (da, sv),
+///    and for nb-NO the genitive form jan. feb. mar. ... des., which format 7 uses because the
+///    pattern has a day. ICU: jan. ... dec. (da, sv) and mars, juni, juli (nb).
 ///  * Report FormatRegion and Format() data (issue #157): the da-DK time separator (':' on
 ///    Windows, '.' in CLDR), the es-ES and nl-NL short dates (dd/MM/yyyy and d-M-yyyy), the
 ///    en-GB long date (dd MMMM yyyy), the sv-SE long date ('den ' d MMMM yyyy) and the sv-SE
@@ -84,7 +87,7 @@ internal static class BcLinuxCulture
         if (months != null)
         {
             d.AbbreviatedMonthNames = months;
-            d.AbbreviatedMonthGenitiveNames = months;
+            d.AbbreviatedMonthGenitiveNames = WindowsAbbreviatedGenitiveMonths(culture.Name, months);
         }
         ApplyWindowsData(copy);
         return CultureInfo.ReadOnly(copy);
@@ -119,7 +122,7 @@ internal static class BcLinuxCulture
         if (months != null)
         {
             d.AbbreviatedMonthNames = months;
-            d.AbbreviatedMonthGenitiveNames = months;
+            d.AbbreviatedMonthGenitiveNames = WindowsAbbreviatedGenitiveMonths(culture.Name, months);
         }
         ApplyWindowsData(culture);
         return culture;
@@ -127,9 +130,13 @@ internal static class BcLinuxCulture
 
     /// <summary>
     /// The Windows (NLS) abbreviated month names for a culture whose ICU names differ, or null.
-    /// Values from an official Windows BC container (27.5 and 29.0), issue #134. A new array on
-    /// every call: the copied IL cannot hold a static field. No string switch either: the compiler
-    /// turns one into a call to a hash helper that lives outside this class.
+    /// de-DE and es-ES: values from an official Windows BC container (27.5 and 29.0), issue #134.
+    /// da-DK, sv-SE and nb-NO (issue #232): NLS on Windows Server 2025 build 26100.33828 and
+    /// Windows Server 2022 build 20348.5870 (identical), read with .NET Framework and with .NET in
+    /// NLS mode. The same probe gave exactly the de-DE and es-ES values above, and it agrees with
+    /// every month a Windows BC 27.5, 28.5 and 29.0 container was measured on.
+    /// A new array on every call: the copied IL cannot hold a static field. No string switch
+    /// either: the compiler turns one into a call to a hash helper that lives outside this class.
     /// </summary>
     private static string[] WindowsAbbreviatedMonths(string name)
     {
@@ -137,7 +144,25 @@ internal static class BcLinuxCulture
             return new string[] { "Jan", "Feb", "Mrz", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez", "" };
         if (string.Equals(name, "es-ES", StringComparison.Ordinal))
             return new string[] { "ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sep.", "oct.", "nov.", "dic.", "" };
+        if (string.Equals(name, "da-DK", StringComparison.Ordinal) || string.Equals(name, "sv-SE", StringComparison.Ordinal))
+            return new string[] { "jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec", "" };
+        if (string.Equals(name, "nb-NO", StringComparison.Ordinal))
+            return new string[] { "jan", "feb", "mar", "apr", "mai", "jun", "jul", "aug", "sep", "okt", "nov", "des", "" };
         return null;
+    }
+
+    /// <summary>
+    /// The Windows (NLS) genitive abbreviated month names. .NET uses these for "MMM" when the
+    /// pattern also has a day, which Format(Date, 0, 7) ("MMM d, yyyy") does. Only nb-NO has
+    /// genitive names that differ from the plain ones on Windows ("mar." where the plain name is
+    /// "mar"); every other culture here gets <paramref name="months"/> back. Same source as
+    /// <see cref="WindowsAbbreviatedMonths"/>.
+    /// </summary>
+    private static string[] WindowsAbbreviatedGenitiveMonths(string name, string[] months)
+    {
+        if (string.Equals(name, "nb-NO", StringComparison.Ordinal))
+            return new string[] { "jan.", "feb.", "mar.", "apr.", "mai", "jun.", "jul.", "aug.", "sep.", "okt.", "nov.", "des.", "" };
+        return months;
     }
 
     /// <summary>
