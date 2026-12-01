@@ -57,15 +57,19 @@ codeunit 70071 "BC Linux Format Region"
         LibraryAssert.AreEqual('01/31/2025', ColumnValue(UnknownRegionDataset(), 'D1Col'), 'zz-ZZ short date');
     end;
 
-    // Issues #167 and #174: a Windows container groups fr-FR thousands with U+00A0 on BC 27.5,
-    // 28.5 and 29.0 (CLDR: U+202F).
+    // Issues #167 and #250: a Windows container groups fr-FR thousands with U+00A0 on BC 29.0 and
+    // with U+202F (the CLDR value) on BC 28.4 and 28.5. BCLINUX_DOTNET_FRAMEWORK is set on the BC 29+ legs.
     [Test]
-    procedure FrenchGroupSeparatorIsNoBreakSpace()
+    procedure FrenchGroupSeparatorMatchesWindows()
     var
         Formatted: Text;
     begin
         Formatted := Part(Run('fr-FR'), 2);
-        LibraryAssert.IsTrue(Formatted[2] = 160, 'fr-FR group separator is U+00A0, got ' + Formatted);
+#if BCLINUX_DOTNET_FRAMEWORK
+        LibraryAssert.IsTrue(Formatted[2] = 160, 'fr-FR group separator on BC 29 is U+00A0, got ' + Formatted);
+#else
+        LibraryAssert.IsTrue(Formatted[2] = 8239, 'fr-FR group separator on BC 27/28 is U+202F, got ' + Formatted);
+#endif
     end;
 
     // Issue #207: the same for fr-CH on a Windows container, BC 27.5 and 28.5 (CLDR: U+202F).
