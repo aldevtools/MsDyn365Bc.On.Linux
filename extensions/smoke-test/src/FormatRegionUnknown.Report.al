@@ -23,7 +23,7 @@ report 70074 "BC Linux Format Region Zz"
         layout(Rdlc)
         {
             Type = RDLC;
-            LayoutFile = 'layout/FormatRegion.rdlc';
+            LayoutFile = 'layout/FormatRegionUnknown.rdlc';
         }
     }
 }
