@@ -84,7 +84,10 @@ using System.Threading.Tasks;
 ///   sequential Bucket 4 run (after Misc, the API was dead and the remaining 3 apps failed).
 ///   Fix: No-op ReplaceMissingImageWithTransparentImage — the missing image element is left
 ///   in place (renders as a broken image) but report generation completes and the session
-///   survives. The test code never inspects rendered image content.
+///   survives. The test code never inspects rendered image content. The method returns
+///   object on every build checked (27.5, 28.4, 28.5, 29.0, 30.0; .NET 8 and .NET 10), and
+///   the replacement returns null, Microsoft's own "nothing replaced" answer (issue #233).
+///   It used to return void, so the caller read whatever was left in RAX.
 ///
 /// Patch #24: TimeZoneInfoResolver.ResolveFromId (Nav.Types.dll)
 ///   TimeZoneInfo.FromSerializedString(ToSerializedString(tz)) throws on Linux for most
@@ -3944,9 +3947,18 @@ internal class StartupHook
     // Assembly:  Microsoft.Dynamics.Nav.OpenXml.dll
     // Type:      Microsoft.Dynamics.Nav.OpenXml.Word.DocumentMerger.OfficeWordDocumentPictureMerger
     //            (abstract sealed → static class)
-    // Method:    private static void ReplaceMissingImageWithTransparentImage(
+    // Method:    private static object ReplaceMissingImageWithTransparentImage(
     //                DocumentFormat.OpenXml.Packaging.OpenXmlPart part,
     //                System.Xml.Linq.XElement element)
+    //
+    // The return type is object, not void (issue #233). Decompiled on 27.0.54968 and
+    // 27.0.59018 (27.5, .NET 8 and .NET 10), 28.0.53667 (28.4), 28.0.54016 and 28.0.59061
+    // (28.5, .NET 8 and .NET 10), 29.0.59089 and 30.0.56466: the same method on all of them.
+    // Its own early exits (no drawing, no embed id, the image part exists) return null, and
+    // the only caller, OfficeWordTransformation, then goes on with the original element.
+    // So null is "leave the element in place". The old replacement returned void, which left
+    // the caller reading whatever was in RAX; ApplyJmpHook's ABI check reported that as an
+    // ERROR. A void replacement is still chosen for a build where the method returns void.
     // ========================================================================
 
     private static void PatchOfficeWordDocumentPictureMerger(Assembly navOpenXml)
@@ -3981,7 +3993,9 @@ internal class StartupHook
             }
 
             var replacement = typeof(StartupHook).GetMethod(
-                nameof(Replacement_ReplaceMissingImageWithTransparentImage),
+                target.ReturnType == typeof(void)
+                    ? nameof(Replacement_ReplaceMissingImageWithTransparentImageVoid)
+                    : nameof(Replacement_ReplaceMissingImageWithTransparentImage),
                 BindingFlags.Static | BindingFlags.NonPublic)!;
             ApplyJmpHook(target, replacement, "OfficeWordDocumentPictureMerger.ReplaceMissingImageWithTransparentImage");
             Console.WriteLine("[StartupHook] Patch #23: ReplaceMissingImageWithTransparentImage hooked (recursion broken)");
@@ -3995,15 +4009,22 @@ internal class StartupHook
     /// <summary>
     /// No-op replacement for OfficeWordDocumentPictureMerger.ReplaceMissingImageWithTransparentImage.
     /// Static method → JMP hook passes the declared parameters directly (no hidden 'this').
-    /// Returns immediately; the missing image XElement is left in place. This breaks the
-    /// recursion loop that otherwise blows the stack.
+    /// Returns null, the original's own "nothing replaced" value: the caller keeps the
+    /// missing image XElement in place. This breaks the recursion loop that otherwise blows
+    /// the stack.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Replacement_ReplaceMissingImageWithTransparentImage(object? part, object? element)
+    private static object? Replacement_ReplaceMissingImageWithTransparentImage(object? part, object? element)
     {
-        // Intentionally empty — break Microsoft's recursion bug in Nav.OpenXml.
         // No log line per call: this is invoked once per missing image and we don't want
         // to spam logs during legitimate report generation.
+        return null;
+    }
+
+    /// <summary>The same no-op for a build where the method returns void.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Replacement_ReplaceMissingImageWithTransparentImageVoid(object? part, object? element)
+    {
     }
 
     // ========================================================================
@@ -5485,8 +5506,32 @@ internal class StartupHook
     // NavNotSupportedFileDialogProviderException. The websocket runner's client gives the
     // same answers (tools/TestRunner, FileActionDialog). Only the hub's runner class is
     // touched; a real client session still goes through NSClientCallback. Issue #122.
+    //
+    // BC 27 has a different TestRunnerClientCallback (issue #233). It overrides only
+    // VerifyCallbackAllowed, FormRun and FormRunModal; every file and DotNet callback comes
+    // from HeadlessClientCallback, which refuses it with "Client callbacks are not
+    // supported". Checked on 27.0.54968 (.NET 8) and 27.0.58167 / 27.0.59018 (.NET 10):
+    // the same three overrides on all of them, so the BC 27 move to .NET 10 changed nothing
+    // here. 28.0.53667, 28.0.54016 (.NET 8), 28.0.58239, 28.0.59061 (.NET 10) and
+    // 29.0.59089 all declare the methods these patches hook.
+    //
+    // Patches #36 and #37 hook only methods the class declares. Hooking the base methods
+    // instead would change every headless session (OData, SOAP, background), not just the
+    // hub's. On BC 27 they are not needed: the reusable workflow never sends a BC 27
+    // codeunit to the hub (test_runner=auto uses the websocket runner on BC < 28, and
+    // test_runner=altool fails on BC < 28), and the websocket runner has its own client.
     // ========================================================================
     private static Type? _notSupportedFileDialogExceptionType;
+
+    private const string TestRunnerCallbackInheritsReason =
+        "TestRunnerClientCallback does not declare these callbacks (BC 27 shape, inherited from "
+        + "HeadlessClientCallback), and bc-linux runs BC 27 tests on the websocket runner, not the hub";
+
+    private static bool DeclaresNone(Type type, params string[] names)
+    {
+        const BindingFlags declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        return !type.GetMethods(declared).Any(m => names.Contains(m.Name));
+    }
 
     private static void PatchTestRunnerClientCallback(Assembly serviceDev)
     {
@@ -5513,6 +5558,12 @@ internal class StartupHook
                 && m.ReturnType == typeof(bool) && m.GetParameters().Length == 4);
             var upload = callback.GetMethods(all).FirstOrDefault(m => m.Name == "UploadFileAction"
                 && m.GetParameters().Length == 6);
+            if (DeclaresNone(callback, "DownloadFileAction", "ImportDataAction", "ExportDataAction", "UploadFileAction"))
+            {
+                Console.WriteLine("[StartupHook] Patch #36: not applied, not needed on this build — "
+                    + TestRunnerCallbackInheritsReason);
+                return;
+            }
             if (download == null || import == null || export == null || upload == null
                 || _notSupportedFileDialogExceptionType == null)
             {
@@ -5631,6 +5682,12 @@ internal class StartupHook
             var invoke = callback.GetMethods(all).FirstOrDefault(m => m.Name == "InvokeAutomationMethod"
                 && m.ReturnType == typeof(object) && m.GetParameters().Length == 1);
             _automationRequestMethodName = invoke?.GetParameters()[0].ParameterType.GetProperty("MethodName");
+            if (DeclaresNone(callback, "CreateDotNetHandle", "InvokeAutomationMethod"))
+            {
+                Console.WriteLine("[StartupHook] Patch #37: not applied, not needed on this build — "
+                    + TestRunnerCallbackInheritsReason);
+                return;
+            }
             if (create == null || invoke == null || _navAutomationHandleType == null
                 || _dotNetFromAlNotSupportedExceptionType == null || _automationRequestMethodName == null)
             {

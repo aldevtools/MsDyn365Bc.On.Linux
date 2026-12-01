@@ -1624,6 +1624,20 @@ jobs:
           BC_TELEMETRY_OPT_OUT: ${{ vars.BC_TELEMETRY_OPT_OUT || 'false' }}
         run: bash bc-linux/scripts/workflow-summary.sh emit
 
+      # The startup hook says on every boot which patches it applied and which
+      # it skipped. Without this step those lines only reached the job log on a
+      # failed run, so a patch that stopped applying on a new BC build went
+      # unnoticed while the tests stayed green (issue #233). Folded, so it costs
+      # nothing to read past.
+      - name: Startup hook patch report
+        if: always()
+        working-directory: bc-linux
+        continue-on-error: true
+        run: |
+          echo "::group::[StartupHook] lines from the BC container log"
+          docker compose logs --no-color bc 2>&1 | grep -F "[StartupHook]" | sed 's/^[^|]*| //' || true
+          echo "::endgroup::"
+
       # `tail -500` is the whole diagnosis for anything that goes wrong at the
       # END of a run and NO diagnosis at all for anything earlier. Measured on
       # the four intermittent TestRunnerHub aborts of 2026-09-05: the failing
