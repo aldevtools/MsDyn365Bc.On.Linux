@@ -306,6 +306,15 @@ The missing image XElement is left in place — reports render with a broken
 image marker but the session survives and report generation completes.
 The Misc tests do not validate rendered image content.
 
+The method returns `object`, not `void` (issue #233), on every build checked:
+27.5 and 28.5 on .NET 8 and .NET 10, 28.4, 29.0 and 30.0. Until issue #233 the
+replacement returned `void`, so the caller (`OfficeWordTransformation`) read
+whatever was left in RAX as the merged element, and the hook logged an ABI
+mismatch on every boot. The replacement now returns null, which is what the
+original returns when it has nothing to replace; the caller then keeps the
+original element. The `TransformContentElement` NullRef residual in the table
+above may have been this; it has not been re-measured.
+
 **Diagnostic logs (historical)**:
 - Local benchmark run 2026-04-04 stack trace:
   `PipelinePerformanceComparison/benchmark-results/local-20260404/bc-container.log`
