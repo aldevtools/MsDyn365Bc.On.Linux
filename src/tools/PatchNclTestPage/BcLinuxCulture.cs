@@ -25,8 +25,11 @@ using System.Globalization;
 ///    Windows, '.' in CLDR), the es-ES and nl-NL short dates (dd/MM/yyyy and d-M-yyyy), the
 ///    en-GB long date (dd MMMM yyyy), the sv-SE long date ('den ' d MMMM yyyy) and the sv-SE
 ///    and nb-NO minus sign (U+002D, CLDR U+2212).
-///  * fr-FR, issues #167 and #174: the number group separator is U+00A0 on a Windows BC 27.5, 28.5
-///    and 29.0 container and U+202F in CLDR.
+///  * fr-FR on BC 29 and later, issues #167 and #250: the number group separator is U+00A0 on a
+///    Windows BC 29.0 container and U+202F in CLDR. Windows BC 28.4 and 28.5 give U+202F (every corpus
+///    nightly since 2026-10-20), so BC 27 and 28 keep the ICU value. The BC version is the major
+///    version of the assembly this helper is copied into (Nav.Ncl/Nav.Types: 28.0.0.0 on BC 28):
+///    BC 27 and 28 builds since 2026-11 run on .NET 10 too, so the runtime version cannot tell.
 ///  * fr-CH, issue #207: the same, U+00A0 on a Windows BC 27.5 and 28.5 container.
 ///  * An unknown region such as zz-ZZ (issue #167): the dataset's typed dates are zero-padded
 ///    (01/31/2025) on a Windows container and not (1/31/2025) here. The short date of a custom
@@ -223,8 +226,11 @@ internal static class BcLinuxCulture
         {
             n.NegativeSign = "-";
         }
-        else if (string.Equals(name, "fr-FR", StringComparison.Ordinal)
-            || string.Equals(name, "fr-CH", StringComparison.Ordinal))
+        else if (string.Equals(name, "fr-FR", StringComparison.Ordinal) && BcMajorVersion() >= 29)
+        {
+            n.NumberGroupSeparator = "\u00A0";
+        }
+        else if (string.Equals(name, "fr-CH", StringComparison.Ordinal))
         {
             n.NumberGroupSeparator = "\u00A0";
         }
@@ -232,6 +238,16 @@ internal static class BcLinuxCulture
         {
             d.ShortDatePattern = "MM/dd/yyyy";
         }
+    }
+
+    /// <summary>
+    /// The BC major version: the major version of the assembly this method runs in, which is the
+    /// Nav assembly it was copied into.
+    /// </summary>
+    private static int BcMajorVersion()
+    {
+        Version v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        return v == null ? 0 : v.Major;
     }
 
     private static bool HasNarrowSpace(DateTimeFormatInfo d)
