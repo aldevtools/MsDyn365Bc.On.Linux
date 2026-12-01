@@ -45,12 +45,17 @@ codeunit 70083 "BC Linux Windows Language Rows"
         AssertWindows(1081, 'Hindi (India)', 'hi-IN', 'HIN', Utf8CodePage());
     end;
 
-    // A culture with no OEM code page gives 1 on Windows BC 27.5, 28.5 and 29.0 (measured 2026-11-26 on the
-    // .NET 10 builds Microsoft republished for BC 27/28, corpus probe PR 1607). The older .NET 8 builds of
-    // BC 27/28 gave 65001; those builds are no longer published.
+    // A culture with no OEM code page gives 65001 on Windows BC 28.4 and 28.5, also on the .NET 10 builds
+    // (corpus Windows nightlies through 2026-12-01, issue #254), and 1 on Windows BC 29.0. Corpus PR 1607
+    // reported 1 on BC 27/28, but its run (45809591946) was the Linux suite, which gave 1 because the
+    // image decided by the .NET version. BCLINUX_DOTNET_FRAMEWORK is set on the BC 29+ legs.
     local procedure Utf8CodePage(): Text
     begin
+#if BCLINUX_DOTNET_FRAMEWORK
         exit('1');
+#else
+        exit('65001');
+#endif
     end;
 
     local procedure AssertSelection(LanguageId: Integer; Name: Text; Tag: Text; Abbreviation: Text)
