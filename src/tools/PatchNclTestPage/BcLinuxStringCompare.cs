@@ -22,7 +22,22 @@ using System.Globalization;
 /// replaced by the ICU character that has its Windows rank, so ICU produces the Windows order.
 /// On a tie, the value whose apostrophe or hyphen comes first sorts after the other one, and an
 /// apostrophe before a hyphen, as on Windows. Letters, digits and everything outside ASCII keep
-/// ICU's order.
+/// ICU's order, except the five letters below.
+///
+/// Expansions (issue #239). NLS compares Æ as AE, æ as ae, ß as ss, Œ as OE and œ as oe, with no
+/// difference left at any level, so Ærø equals AErø and Straße equals Strasse, and the next key
+/// field decides their order. Source: the EXPANSION table of Microsoft's "Windows 10 Sorting
+/// Weight Table" (the first entries of the default table: 00C6 -> 0041 0045, 00DF -> 0073 0073,
+/// 00E6, 0152, 0153). ICU sorts the same letters as the same two letters at the first level but
+/// keeps a difference at a lower level, so Ærø sorted after AErø and Straße after Strasse, and
+/// neither equalled the other. Each value is compared with these five letters written out, so the
+/// lower-level difference is gone. The table lists more expansions (Þ as TH, Ĳ as IJ, the fi
+/// ligatures, ...); they are not changed here, because ICU gives Þ its own letter and nothing was
+/// measured for them.
+///
+/// CollationHashCode replaces compareInfo.GetHashCode(span, options) in
+/// CollationAwareStringComparer.GetHashCode, which temporary tables use for unique keys. It hashes
+/// the written-out value, so two values that compare equal also hash equal.
 /// </summary>
 internal static class BcLinuxStringCompare
 {
@@ -30,8 +45,8 @@ internal static class BcLinuxStringCompare
     // the instance and the arguments are on the stack in the same order.
     public static int CollationCompare(CompareInfo compareInfo, ReadOnlySpan<char> left, ReadOnlySpan<char> right, CompareOptions options)
     {
-        string l = new string(left);
-        string r = new string(right);
+        string l = Expand(new string(left));
+        string r = Expand(new string(right));
         if (!HasPunctuation(l) && !HasPunctuation(r))
             return compareInfo.Compare(l, r, options);
 
@@ -54,6 +69,42 @@ internal static class BcLinuxStringCompare
         }
         if (l.Length != r.Length) return l.Length < r.Length ? -1 : 1;
         return compareInfo.Compare(l, r, options);
+    }
+
+    // Replaces compareInfo.GetHashCode(source, options) in CollationAwareStringComparer.GetHashCode.
+    public static int CollationHashCode(CompareInfo compareInfo, ReadOnlySpan<char> source, CompareOptions options)
+    {
+        if (!HasExpansion(source))
+            return compareInfo.GetHashCode(source, options);
+        return compareInfo.GetHashCode(Expand(new string(source)), options);
+    }
+
+    static bool HasExpansion(ReadOnlySpan<char> value)
+    {
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (c == '\u00C6' || c == '\u00E6' || c == '\u00DF' || c == '\u0152' || c == '\u0153') return true;
+        }
+        return false;
+    }
+
+    // The value with Æ, æ, ß, Œ and œ written as the two letters NLS compares them as.
+    static string Expand(string value)
+    {
+        if (!HasExpansion(value)) return value;
+        System.Text.StringBuilder sb = new System.Text.StringBuilder(value.Length + 4);
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (c == '\u00C6') sb.Append("AE");
+            else if (c == '\u00E6') sb.Append("ae");
+            else if (c == '\u00DF') sb.Append("ss");
+            else if (c == '\u0152') sb.Append("OE");
+            else if (c == '\u0153') sb.Append("oe");
+            else sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     // 0 for any other character, 1 for the apostrophe, 2 for the hyphen.

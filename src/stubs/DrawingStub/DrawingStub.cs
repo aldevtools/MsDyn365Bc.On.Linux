@@ -31,6 +31,10 @@ namespace System.Drawing
         // synthesized from dimensions). Image.FromStream throws when this is false,
         // matching Windows GDI+ — see FromStream.
         internal bool LooksLikeImage = true;
+        // True only for an image read from a JPEG stream (issue #240). GDI+ reports such an
+        // image's RawFormat as Jpeg, and saving it as JPEG copies the compressed data. An
+        // image built from another Image is a memory bitmap on Windows, so it stays false.
+        internal bool IsJpegSource;
 
         public virtual int Width => StubWidth;
         public virtual int Height => StubHeight;
@@ -38,7 +42,12 @@ namespace System.Drawing
         public float VerticalResolution => 96f;
         public Guid[] FrameDimensionsList => Array.Empty<Guid>();
         public int[] PropertyIdList => Array.Empty<int>();
-        public Drawing.Imaging.ImageFormat RawFormat => Drawing.Imaging.ImageFormat.Png;
+        // Only JPEG is reported as itself (issue #240): BC 27/28 store a Media's Mime Type from
+        // RawFormat and re-encode to PNG when it has no encoder for it. Other formats still
+        // report PNG, as before; their Windows results have not been measured.
+        public Drawing.Imaging.ImageFormat RawFormat => IsJpegSource
+            ? Drawing.Imaging.ImageFormat.Jpeg
+            : Drawing.Imaging.ImageFormat.Png;
 
         public int GetFrameCount(Drawing.Imaging.FrameDimension dimension) => 0;
         public void SelectActiveFrame(Drawing.Imaging.FrameDimension dimension, int frameIndex) { }
@@ -120,6 +129,8 @@ namespace System.Drawing
                 stream.CopyTo(ms);
                 SourceBytes = ms.ToArray();
                 LooksLikeImage = StubImageWriter.HasImageSignature(SourceBytes);
+                IsJpegSource = LooksLikeImage && SourceBytes.Length > 2
+                               && SourceBytes[0] == 0xFF && SourceBytes[1] == 0xD8;
                 var (w, h) = StubImageWriter.SniffDimensions(SourceBytes);
                 StubWidth = w;
                 StubHeight = h;
@@ -260,6 +271,30 @@ namespace System.Drawing
     // sources are handled, and only without colour-management chunks (gAMA other than
     // 45455, cHRM, iCCP), which GDI+ applies while decoding. Everything else returns null
     // and takes the older path.
+    // What GDI+ writes when an unchanged JPEG image is saved as JPEG (issue #240): the
+    // compressed data of the file, with the JFIF header rewritten. Measured on Windows BC 27.5
+    // and 29.0 with five logos (baseline and progressive, 8 x 8 to 535 x 534): a JFIF header
+    // with density units 0 and density 1:1 (aspect ratio only) came back with units 1 and
+    // densities 0, and every other byte unchanged. Other headers were not measured and are
+    // copied unchanged.
+    internal static class GdiPlusJpeg
+    {
+        internal static byte[] CopyUnchanged(byte[] src)
+        {
+            var d = (byte[])src.Clone();
+            // FF D8, FF E0, length, "JFIF\0", version (2 bytes), units, X density, Y density.
+            if (d.Length >= 18 && d[2] == 0xFF && d[3] == 0xE0
+                && d[6] == (byte)'J' && d[7] == (byte)'F' && d[8] == (byte)'I' && d[9] == (byte)'F' && d[10] == 0
+                && d[13] == 0 && d[14] == 0 && d[15] == 1 && d[16] == 0 && d[17] == 1)
+            {
+                d[13] = 1;
+                d[15] = 0;
+                d[17] = 0;
+            }
+            return d;
+        }
+    }
+
     internal static class GdiPlusPng
     {
         private static readonly byte[] Signature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
@@ -627,6 +662,12 @@ namespace System.Drawing
         internal static void Write(Stream stream, Image image, Guid formatGuid)
         {
             var src = image?.SourceBytes;
+            if (src != null && src.Length > 0 && image!.IsJpegSource && (formatGuid == JpegGuid || formatGuid == ExifGuid))
+            {
+                var copy = GdiPlusJpeg.CopyUnchanged(src);
+                stream.Write(copy, 0, copy.Length);
+                return;
+            }
             if (src != null && src.Length > 0)
             {
                 var reencoded = (formatGuid == PngGuid ? GdiPlusPng.TryReencode(src) : null)
@@ -637,6 +678,10 @@ namespace System.Drawing
             }
             if (formatGuid == JpegGuid || formatGuid == ExifGuid)
             {
+                // A JPEG thumbnail of a JPEG Media is reached here since issue #240 (it used to
+                // be saved as PNG). Encode one at the requested size when Skia can.
+                var sized = SkiaCodec.TryReencode(BuildPng(image?.StubWidth ?? 1, image?.StubHeight ?? 1), JpegGuid);
+                if (sized != null) { stream.Write(sized, 0, sized.Length); return; }
                 stream.Write(MinimalJpeg, 0, MinimalJpeg.Length);
                 return;
             }
@@ -1262,8 +1307,30 @@ namespace System.Drawing.Imaging
         public Guid FormatID { get; set; }
         public string MimeType { get; set; } = string.Empty;
         public string CodecName { get; set; } = string.Empty;
-        public static ImageCodecInfo[] GetImageDecoders() => Array.Empty<ImageCodecInfo>();
-        public static ImageCodecInfo[] GetImageEncoders() => Array.Empty<ImageCodecInfo>();
+        // The codecs GDI+ lists on Windows (issue #240). BC's NavMediaImage saves an image in
+        // its RawFormat only when an encoder for it is listed, and as PNG otherwise, so an
+        // empty list turned every JPEG into a PNG.
+        public static ImageCodecInfo[] GetImageDecoders() => new[]
+        {
+            Codec("b96b3cab-0728-11d3-9d7b-0000f81ef32e", "image/bmp", "Built-in BMP Codec"),
+            Codec("b96b3cae-0728-11d3-9d7b-0000f81ef32e", "image/jpeg", "Built-in JPEG Codec"),
+            Codec("b96b3cb0-0728-11d3-9d7b-0000f81ef32e", "image/gif", "Built-in GIF Codec"),
+            Codec("b96b3cac-0728-11d3-9d7b-0000f81ef32e", "image/x-emf", "Built-in EMF Codec"),
+            Codec("b96b3cad-0728-11d3-9d7b-0000f81ef32e", "image/x-wmf", "Built-in WMF Codec"),
+            Codec("b96b3cb1-0728-11d3-9d7b-0000f81ef32e", "image/tiff", "Built-in TIFF Codec"),
+            Codec("b96b3caf-0728-11d3-9d7b-0000f81ef32e", "image/png", "Built-in PNG Codec"),
+            Codec("b96b3cb5-0728-11d3-9d7b-0000f81ef32e", "image/x-icon", "Built-in ICO Codec"),
+        };
+        public static ImageCodecInfo[] GetImageEncoders() => new[]
+        {
+            Codec("b96b3cab-0728-11d3-9d7b-0000f81ef32e", "image/bmp", "Built-in BMP Codec"),
+            Codec("b96b3cae-0728-11d3-9d7b-0000f81ef32e", "image/jpeg", "Built-in JPEG Codec"),
+            Codec("b96b3cb0-0728-11d3-9d7b-0000f81ef32e", "image/gif", "Built-in GIF Codec"),
+            Codec("b96b3cb1-0728-11d3-9d7b-0000f81ef32e", "image/tiff", "Built-in TIFF Codec"),
+            Codec("b96b3caf-0728-11d3-9d7b-0000f81ef32e", "image/png", "Built-in PNG Codec"),
+        };
+        private static ImageCodecInfo Codec(string formatId, string mimeType, string name)
+            => new ImageCodecInfo { FormatID = new Guid(formatId), MimeType = mimeType, CodecName = name };
     }
 
     public sealed class Encoder

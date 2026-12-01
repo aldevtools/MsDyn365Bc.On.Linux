@@ -9,6 +9,12 @@
 // Every expected value is what an official Windows container reported (BC 27.5 and 29.0).
 // English and French were already the same on both and are checked so that the patch does
 // not move them.
+//
+// Issue #232 adds Danish, Swedish and Norwegian. ICU says "jan.", "dec." (da, sv) and "mars",
+// "juni", "juli" (nb). The expected values are NLS data from Windows Server 2025 and 2022; a
+// Windows BC 27.5, 28.5 and 29.0 container was measured on da/sv January and December and nb
+// March and December, and agrees. Norwegian format 7 uses the genitive names ("mar."), which
+// are the only ones here that differ from the plain names ("mar").
 codeunit 70040 "BC Linux Month Names Tests"
 {
     Subtype = Test;
@@ -27,6 +33,24 @@ codeunit 70040 "BC Linux Month Names Tests"
     procedure SpanishAbbreviatedMonthsAreWindowsNames()
     begin
         CheckMonths(3082, 'ene.,feb.,mar.,abr.,may.,jun.,jul.,ago.,sep.,oct.,nov.,dic.');
+    end;
+
+    [Test]
+    procedure DanishAbbreviatedMonthsAreWindowsNames()
+    begin
+        CheckMonths(1030, 'jan,feb,mar,apr,maj,jun,jul,aug,sep,okt,nov,dec');
+    end;
+
+    [Test]
+    procedure SwedishAbbreviatedMonthsAreWindowsNames()
+    begin
+        CheckMonths(1053, 'jan,feb,mar,apr,maj,jun,jul,aug,sep,okt,nov,dec');
+    end;
+
+    [Test]
+    procedure NorwegianAbbreviatedMonthsAreWindowsNames()
+    begin
+        CheckMonths(1044, 'jan.,feb.,mar.,apr.,mai,jun.,jul.,aug.,sep.,okt.,nov.,des.');
     end;
 
     [Test]
