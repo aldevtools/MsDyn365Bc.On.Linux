@@ -57,6 +57,7 @@ import argparse
 import os
 import shutil
 import sys
+import time
 import urllib.request
 import zipfile
 from glob import glob
@@ -142,13 +143,29 @@ def download(url: str, dest_dir: str) -> str:
     name = url.rsplit("/", 1)[-1] or "download.bin"
     dest = os.path.join(dest_dir, name)
     print(f"  ↓ {url} → {dest}", file=sys.stderr)
-    try:
-        with urllib.request.urlopen(url, timeout=60) as resp, open(dest, "wb") as out:
-            shutil.copyfileobj(resp, out)
-    except Exception as e:
-        print(f"ERROR: download failed for {url}: {e}", file=sys.stderr)
-        sys.exit(1)
+    # GitHub serves release assets through a signed redirect, and that link
+    # sometimes answers "HTTP Error 618: jwt:expired". A new request gets a new
+    # link, so retry. A 4xx other than 408/429 (a wrong URL, a missing asset)
+    # will not change on retry and fails at once.
+    delays = DOWNLOAD_RETRY_DELAYS
+    for attempt in range(len(delays) + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as resp, open(dest, "wb") as out:
+                shutil.copyfileobj(resp, out)
+            return dest
+        except Exception as e:
+            code = getattr(e, "code", None)
+            permanent = isinstance(code, int) and 400 <= code < 500 and code not in (408, 429)
+            if permanent or attempt == len(delays):
+                print(f"ERROR: download failed for {url}: {e}", file=sys.stderr)
+                sys.exit(1)
+            print(f"  download failed ({e}), retrying in {delays[attempt]}s", file=sys.stderr)
+            time.sleep(delays[attempt])
     return dest
+
+
+# Seconds to wait before each retry of a failed download.
+DOWNLOAD_RETRY_DELAYS = (5, 15, 30)
 
 
 def extract_nupkg_dlls(nupkg_path: str, dest_dir: str) -> list[str]:
