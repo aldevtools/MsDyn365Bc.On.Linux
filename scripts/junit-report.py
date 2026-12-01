@@ -171,7 +171,9 @@ def _value(v: str | None) -> str:
     if len(collapsed) > MAX_CELL:
         collapsed = collapsed[:MAX_CELL] + "…"
     # Inside <code> GitHub renders raw HTML, not Markdown: escape only HTML and |.
-    return f"<code>{html.escape(collapsed).replace('|', '\\|')}</code>" if v else "*(empty)*"
+    # No backslash inside the f-string: Python 3.10 and 3.11 reject it.
+    escaped = html.escape(collapsed).replace("|", "\\|")
+    return f"<code>{escaped}</code>" if v else "*(empty)*"
 
 
 def _codeunit(f: Failure) -> str:
