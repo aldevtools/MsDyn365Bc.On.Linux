@@ -1409,6 +1409,20 @@ else
     sed -i "s|PublicWebBaseUrl\" value=\"[^\"]*\"|PublicWebBaseUrl\" value=\"\"|" "$SERVICE_DIR/CustomSettings.config"
 fi
 
+# A sandbox artifact gets the application id a Windows sandbox container gives its sessions
+# (issue #249). Microsoft's generic image sets DefaultApplicationId=FIN in the web client's
+# navsettings.json when the artifact is a sandbox (SetupWebConfiguration.ps1), and
+# BcContainerHelper's test client connects through that web client, so a test there runs with
+# AppId FIN: ApplicationIdentifier() is 'FIN' and Environment Information.IsOnPrem() is false.
+# Both runners here connect to the service tier directly, where DefaultApplicationId defaults
+# to NAV, so IsOnPrem() was true next to IsSaaS(). The value goes first in BC_SERVER_SETTINGS,
+# so a caller's own DefaultApplicationId=NAV still wins (later entries override earlier ones).
+if grep -q '"isBcSandbox"[[:space:]]*:[[:space:]]*true' "$ARTIFACTS/app/manifest.json" 2>/dev/null; then
+    BC_SERVER_SETTINGS="DefaultApplicationId=FIN${BC_SERVER_SETTINGS:+;$BC_SERVER_SETTINGS}"
+    export BC_SERVER_SETTINGS
+    log_step "Sandbox artifact: DefaultApplicationId=FIN, as the web client of a Windows sandbox container sends it"
+fi
+
 # Service-tier settings the caller asks for, as Key=Value lines (issue #218). Runs every boot,
 # before NST reads the file; the script restores keys a previous boot changed, because
 # /bc/service is a volume. A malformed entry stops the boot.

@@ -1322,6 +1322,8 @@ to make sure the consumer-side path still works end-to-end.
 
 `BC_SERVER_SETTINGS` (the `server_settings` input on both reusable workflows) holds `Key=Value` lines, or pairs separated by `;`. `scripts/apply-server-settings.py` writes them into `CustomSettings.config` on every boot, before NST starts, and adds a key the file does not have. `/bc/service` is a volume, so the script saves each key's original value in `.bc-server-settings-original.json` the first time it changes it and restores those values at the start of every boot. A key removed from the input therefore goes back to what the artifact shipped. A malformed entry stops the boot. Smoke codeunit 70081 guards it: `test-versions.yml` passes `DisableWriteInsideTryFunctions=false`, and the codeunit inserts a row inside a TryFunction, which a default tier refuses.
 
+A sandbox artifact (`isBcSandbox` in the app manifest) gets `DefaultApplicationId=FIN` put first in that list (issue #249). A Windows sandbox container's test client connects through the web client, and Microsoft's generic image sets the web client to FIN for a sandbox (`SetupWebConfiguration.ps1` in microsoft/nav-docker). Our runners connect to the tier directly, where the default is NAV, so `ApplicationIdentifier()` was `NAV` and `Environment Information.IsOnPrem()` (which is `ApplicationIdentifier() = 'NAV'`) was true next to `IsSaaS()`. FIN also makes BC run its trial and license-state checks when a session opens a company that is not an evaluation company, the same as a Windows sandbox's web client sessions; CRONUS is an evaluation company. A caller's own `DefaultApplicationId=NAV` in `server_settings` overrides it. Smoke codeunit 70090 guards it.
+
 ## CI
 
 The bc-linux project ships **three** reusable workflows in
