@@ -65,6 +65,8 @@ jobs:
       # the only thing standing between that bug and a merge.
       - name: Concurrent AL compiler installs do not corrupt each other
         run: bash scripts/test-install-al-compiler.sh
+      - name: Jobs take a free BC stack from the slot pool
+        run: bash scripts/test-ci-lock-slots.sh
       - name: The test report reads every failure
         run: python3 scripts/test-junit-report.py
 

@@ -552,6 +552,10 @@ by N\*100 (slot 1: dev 7149, OData 7148, API 7152, SQL 11533, …).
 Jobs on different slots run concurrently; jobs on the same slot still queue.
 Budget a full BC service tier plus a SQL Server in RAM per slot.
 
+Instead of naming a slot, a caller can set `instance_slots: N` to take the
+first free of N slots (`bc-linux`, `bc-linux-1`, …) — the same table, mapped
+by `ci-lock.sh acquire-slot`, with one machine-wide lease per slot.
+
 `ci-lock.sh` is usable on its own, too — `acquire`/`release`/`status`, with
 `BC_CI_LOCK_DIR` pointing at a path shared by everything that shares the
 docker daemon.
