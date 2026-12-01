@@ -70,6 +70,21 @@ check invalidates "a .NET GC tuning knob"             BC_KEEP_APP_IDS=aaa,bbb DO
 check invalidates "the SQL password"                  BC_KEEP_APP_IDS=aaa,bbb SA_PASSWORD=Different1!
 check invalidates "BC_TEST_APPS set"                  BC_KEEP_APP_IDS=aaa,bbb BC_TEST_APPS=/tmp/x.app
 
+# A prebuilt database (BC_DATABASE_BAK) is part of what the checkpoint boots
+# from; its identity enters the key only when it is set, so every key computed
+# before it existed stays valid. The path itself matters: the same sql image
+# with a different backup restores a different database.
+check stable   "BC_DATABASE_BAK empty equals unset"   BC_KEEP_APP_IDS=aaa,bbb BC_DATABASE_BAK=
+check invalidates "a prebuilt database (BC_DATABASE_BAK)" BC_KEEP_APP_IDS=aaa,bbb BC_DATABASE_BAK=/var/opt/mssql/data/db.bak
+PREBUILT=$(key BC_KEEP_APP_IDS=aaa,bbb BC_DATABASE_BAK=/var/opt/mssql/data/db.bak)
+OTHER=$(key    BC_KEEP_APP_IDS=aaa,bbb BC_DATABASE_BAK=/var/opt/mssql/data/other.bak)
+if [ "$PREBUILT" = "$OTHER" ]; then
+  echo "  FAIL  invalidates  a different prebuilt database path (same key: $OTHER)"
+  FAIL=1
+else
+  printf '  ok    %-12s %s\n' invalidates "a different prebuilt database path"
+fi
+
 # Localization. The country lives in the resolved APP url (the platform url is
 # country-independent) AND in BC_COUNTRY on bc's environment, so it is keyed
 # twice over. Asserted on the artifact path here and the env path below, because

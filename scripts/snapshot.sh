@@ -106,6 +106,13 @@ _bc_image_id() {
   [ -n "$id" ] && echo "$id" || echo "absent"
 }
 
+_sql_image_id() {
+  local ref id; ref=$(_compose_json | python3 -c 'import sys,json;print(json.load(sys.stdin)["services"]["sql"].get("image",""))')
+  [ -n "$ref" ] || { echo "unknown"; return; }
+  id=$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null | head -1) || true
+  [ -n "$id" ] && echo "$id" || echo "absent"
+}
+
 # The artifact half comes from download-artifacts.sh's own stamp, which records
 # the RESOLVED urls rather than the requested version. That is deliberate and it
 # is the single biggest lever a user has over hit rate: ask for "28.1" and
@@ -210,6 +217,15 @@ _runtime_fp() {
 snapshot_key_long() {
   local art
   art=$(_artifact_key) || { _no_artifact_key_msg >&2; return 1; }
+  # A checkpoint pairs with the database it booted from. Only a prebuilt
+  # database (BC_DATABASE_BAK: a backup path inside the sql image) makes that
+  # pair vary between runs, so its identity enters the key only when it is
+  # set — every key computed before this line existed stays valid.
+  local database=""
+  if [ -n "${BC_DATABASE_BAK:-}" ]; then
+    database="database=$(_sql_image_id)|$BC_DATABASE_BAK
+"
+  fi
   printf 'v1
 artifact=%s
 image=%s
@@ -217,7 +233,7 @@ apps=%s
 config=%s
 license=%s
 runtime=%s
-' "$art" "$(_bc_image_id)" "$(_apps_fp)" "$(_config_fp)" "$(_license_fp)" "$(_runtime_fp)"
+%s' "$art" "$(_bc_image_id)" "$(_apps_fp)" "$(_config_fp)" "$(_license_fp)" "$(_runtime_fp)" "$database"
 }
 
 snapshot_key() {
