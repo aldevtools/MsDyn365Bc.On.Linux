@@ -6,6 +6,11 @@
 // temporary table put A-B before AB. The stringcompare IL patch in PatchNclTestPage restores the
 // Windows order. The expected orders below are the
 // Windows BC 27.5 and 29.0 results from the issue.
+//
+// Issue #239: NLS also compares Æ as AE and ß as ss, with no difference left, as SQL Server does for
+// a normal table. ICU kept a difference, so the temporary table did not find Ærø for 'AErø' and
+// sorted Straße after Strasse instead of letting the next key field decide. The expected results
+// are the Windows BC 27.5, 28.5 and 29.0 results from that issue.
 table 70082 "BC Linux Sort Row"
 {
     DataClassification = SystemMetadata;
@@ -87,6 +92,54 @@ codeunit 70082 "BC Linux Temp Table Sort"
     begin
         Seed(Row);
         LibraryAssert.AreEqual(WindowsOrderTxt, Order(Row, false), 'normal table (SQL Server), Code key');
+    end;
+
+    [Test]
+    procedure TemporaryExpansionsMatchWindows()
+    var
+        TempRow: Record "BC Linux Sort Row" temporary;
+    begin
+        SeedExpansions(TempRow);
+        CheckExpansions(TempRow, 'temporary table');
+    end;
+
+    [Test]
+    procedure NormalTableExpansionsAgreeWithTemporaryTable()
+    var
+        Row: Record "BC Linux Sort Row";
+    begin
+        Row.DeleteAll();
+        SeedExpansions(Row);
+        CheckExpansions(Row, 'normal table (SQL Server)');
+    end;
+
+    local procedure SeedExpansions(var Row: Record "BC Linux Sort Row")
+    begin
+        AddRow(Row, 'N05', 'Ærø');
+        AddRow(Row, 'N17', 'Straße');
+        AddRow(Row, 'N18', 'Strasse');
+        AddRow(Row, 'N20', 'Strassf');
+    end;
+
+    local procedure CheckExpansions(var Row: Record "BC Linux Sort Row"; Context: Text)
+    begin
+        Row.SetRange("Text Value", 'AErø', 'AErø');
+        LibraryAssert.AreEqual('N05', Order(Row, false), Context + ': SetRange AErø finds Ærø');
+        Row.SetRange("Text Value", 'Strasse');
+        LibraryAssert.AreEqual('N17|N18', Order(Row, false), Context + ': SetRange Strasse finds Straße and Strasse');
+        Row.SetRange("Text Value");
+        Row.SetCurrentKey("Text Value");
+        // Straße and Strasse compare equal, so the primary key decides.
+        LibraryAssert.AreEqual('N05|N17|N18|N20', Order(Row, false), Context + ': Text key, ascending');
+        LibraryAssert.AreEqual('N20|N18|N17|N05', Order(Row, true), Context + ': Text key, descending');
+    end;
+
+    local procedure AddRow(var Row: Record "BC Linux Sort Row"; CodeKey: Code[50]; Value: Text[50])
+    begin
+        Row.Init();
+        Row."Code Key" := CodeKey;
+        Row."Text Value" := Value;
+        Row.Insert();
     end;
 
     local procedure Seed(var Row: Record "BC Linux Sort Row")
