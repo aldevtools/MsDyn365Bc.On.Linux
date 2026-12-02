@@ -1097,6 +1097,11 @@ def main() -> int:
         return 1
     print("Test codeunits: " + ",".join(str(c) for c in codeunits))
 
+    # Let the server's change poll pick up the install before the first test
+    # (issue #266). No-op when run-tests-hybrid.py already waited.
+    subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "wait-install-pickup.sh")], check=False)
+
     # Fail fast with one clear message instead of N per-codeunit
     # "Server does not support test running" errors.
     supported, reason = probe_test_running_support(
