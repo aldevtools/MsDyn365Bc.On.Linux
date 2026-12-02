@@ -116,6 +116,13 @@ altool = _load_module("_run_tests_altool", "run-tests-altool.py")
 classify = _load_module("_classify_handler_codeunits", "classify-handler-codeunits.py")
 
 
+def wait_install_pickup() -> None:
+    """Wait for the server's change poll to pick up the test app install
+    (issue #266). Runs once: the child runners see BC_INSTALL_PICKUP_DONE."""
+    subprocess.run([os.path.join(_SCRIPT_DIR, "wait-install-pickup.sh")], check=False)
+    os.environ["BC_INSTALL_PICKUP_DONE"] = "1"
+
+
 def _ids_str(ids: list[int]) -> str:
     return ",".join(str(i) for i in ids)
 
@@ -340,6 +347,7 @@ def main() -> int:
               + (f" within range {args.codeunit_range}" if args.codeunit_range else ""))
         return 1
     print("Test codeunits: " + _ids_str(all_ids))
+    wait_install_pickup()
 
     if args.al_source_dirs:
         info = classify.classify_al_source(args.al_source_dirs, classify.parse_symbols(args.preprocessor_symbols))
