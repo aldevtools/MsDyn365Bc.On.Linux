@@ -421,6 +421,16 @@ on:
         required: false
         type: boolean
         default: false
+      sql_memory_limit_mb:
+        description: >-
+          Memory cap for SQL Server in MB (MSSQL_MEMORY_LIMIT_MB in
+          docker-compose.yml). Raise it for jobs that create many tables in one
+          container, such as repeated company copies, which fail with SQL error
+          701 ("insufficient system memory in resource pool") at the default.
+          A GitHub-hosted runner has 16 GB, shared with the BC container.
+        required: false
+        type: number
+        default: 2048
       bc_linux_ref:
         description: "Git ref of aldevtools/MsDyn365Bc.On.Linux to check out for scripts (master, a tag, or a commit SHA)"
         required: false
@@ -616,6 +626,7 @@ jobs:
       # `docker compose exec` all have to agree about which project they are
       # talking to, and they run in different steps.
       COMPOSE_PROJECT_NAME: ${{ inputs.instance_slot == 0 && 'bc-linux' || format('bc-linux-{0}', inputs.instance_slot) }}
+      MSSQL_MEMORY_LIMIT_MB: ${{ inputs.sql_memory_limit_mb }}
 
     steps:
       # A self-hosted runner keeps its workspace between jobs. Without this, a
