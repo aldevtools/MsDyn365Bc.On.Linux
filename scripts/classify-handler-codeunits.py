@@ -116,6 +116,16 @@ import re
 import sys
 
 CODEUNIT_DECL = re.compile(r'^\s*codeunit\s+(\d+)\s+', re.IGNORECASE)
+# Any AL object declaration, to know where a page object ends.
+OBJECT_DECL = re.compile(r'^\s*(\w+)\s+\d+\s+', re.IGNORECASE)
+PAGE_DECL = re.compile(r'^\s*page\s+\d+\s+("[^"]+"|[\w.]+)', re.IGNORECASE)
+PAGE_TYPE_API = re.compile(r'^\s*PageType\s*=\s*API\s*;', re.IGNORECASE)
+# `X: TestPage "Some Page";` or `X: TestPage SomePage;` — the page referenced by name.
+TESTPAGE_VAR_RE = re.compile(r':\s*TestPage\s+("[^"]+"|[\w.]+)', re.IGNORECASE)
+AL_OBJECT_KEYWORDS = {"page", "pageextension", "codeunit", "table", "tableextension", "report",
+                      "reportextension", "query", "xmlport", "enum", "enumextension", "interface",
+                      "permissionset", "permissionsetextension", "profile", "controladdin",
+                      "pagecustomization", "entitlement", "dotnet"}
 SUBTYPE_TEST = re.compile(r'^\s*Subtype\s*=\s*Test\s*;', re.IGNORECASE)
 # Codeunit-level property. Absent means Restrictive, per the property's docs.
 TEST_PERMISSIONS_PROP = re.compile(r'^\s*TestPermissions\s*=\s*(\w+)\s*;', re.IGNORECASE)
@@ -287,9 +297,42 @@ class _CodeunitState:
         # the attribute's argument, or None where the method didn't carry one
         # (which means InheritFromTestCodeunit — take the codeunit's value).
         self.method_permissions: list[str | None] = []
+        # Page names (lowercased, unquoted) this codeunit declares a TestPage of.
+        self.testpages: set[str] = set()
 
 
-def classify_al_source(paths: list[str], symbols: set[str] | None = None) -> dict[int, dict]:
+def _page_key(name: str) -> str:
+    return name.strip().strip('"').lower()
+
+
+def find_api_pages(paths: list[str], symbols: set[str] | None = None) -> set[str]:
+    """Names (lowercased, unquoted) of every `PageType = API` page under `paths`.
+
+    A TestPage of an API page cannot reach its controls on the hub path
+    ("The field with ID = n is not found on the page."), while the websocket
+    path and a Windows container can (issue #273), so a codeunit that uses one
+    has to run on websocket."""
+    names: set[str] = set()
+    for path in find_al_files(paths):
+        try:
+            with open(path, encoding="utf-8-sig", errors="replace") as f:
+                lines = apply_preprocessor(f.readlines(), symbols)
+        except OSError:
+            continue
+        current: str | None = None
+        for line in lines:
+            om = OBJECT_DECL.match(line)
+            if om and om.group(1).lower() in AL_OBJECT_KEYWORDS:
+                pm = PAGE_DECL.match(line)
+                current = _page_key(pm.group(1)) if pm else None
+                continue
+            if current is not None and PAGE_TYPE_API.match(line):
+                names.add(current)
+    return names
+
+
+def classify_al_source(paths: list[str], symbols: set[str] | None = None,
+                       api_page_paths: list[str] | None = None) -> dict[int, dict]:
     """Scan every .al file under `paths` and return
     {codeunit_id: {"is_test": bool, "needs_websocket": bool}} for every
     `Subtype = Test;` codeunit found. Codeunits not found in the scanned
@@ -301,6 +344,9 @@ def classify_al_source(paths: list[str], symbols: set[str] | None = None) -> dic
     that names "Test Runner - Mgt." must not route a codeunit that does not compile
     it (issue #166). None scans every branch."""
     result: dict[int, dict] = {}
+    # API pages can live in the app under test, not only in the test app, so
+    # the caller may pass the app source too (api_page_paths).
+    api_pages = find_api_pages(list(paths) + list(api_page_paths or []), symbols)
 
     for path in find_al_files(paths):
         try:
@@ -340,6 +386,8 @@ def classify_al_source(paths: list[str], symbols: set[str] | None = None) -> dic
 
         def flush_codeunit():
             if cur is not None and cur.is_test:
+                if cur.testpages & api_pages:
+                    cur.needs_websocket = True
                 # Resolve TestPermissions last, so a codeunit-level declaration
                 # applies however late in the object it appears.
                 cu_level = (cur.test_permissions or "restrictive").lower()
@@ -369,6 +417,9 @@ def classify_al_source(paths: list[str], symbols: set[str] | None = None) -> dic
 
             if cur is None:
                 continue
+
+            for tm in TESTPAGE_VAR_RE.finditer(line):
+                cur.testpages.add(_page_key(tm.group(1)))
 
             if in_proc:
                 em = END_LINE.match(line)
@@ -436,9 +487,17 @@ def main() -> int:
         help="comma-separated AL preprocessor symbols the app is compiled with; "
         "lines in inactive #if branches are not scanned. Omit to scan every branch.",
     )
+    ap.add_argument(
+        "--api-page-source",
+        action="append",
+        default=[],
+        help="extra AL source directory (repeatable), typically the app under test, "
+        "scanned only for PageType = API pages: a test codeunit with a TestPage of "
+        "one runs on websocket",
+    )
     args = ap.parse_args()
 
-    info = classify_al_source(args.paths, parse_symbols(args.define))
+    info = classify_al_source(args.paths, parse_symbols(args.define), args.api_page_source)
 
     ids_filter = None
     if args.codeunit_ids:

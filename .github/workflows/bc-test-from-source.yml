@@ -1441,6 +1441,13 @@ jobs:
           # shellcheck disable=SC1091
           . scripts/app-artifact-name.sh
           mapfile -t ALL_APP_DIRS <<< "$APP_DIRS"$'\n'"$TEST_APP_DIRS"
+          # The apps under test, scanned by the hybrid classifier only for
+          # PageType = API pages (issue #273): a TestPage of one cannot reach
+          # its controls on the hub, so its codeunit goes to websocket.
+          API_PAGE_SOURCE_ARGS=()
+          while IFS= read -r a; do
+            [ -n "$a" ] && API_PAGE_SOURCE_ARGS+=(--api-page-source-dir "../project/$a")
+          done <<< "$APP_DIRS"
           bash scripts/workflow-summary.sh begin TESTS "Run AL tests"
           # Iterate only the test apps (we know which ones from TEST_APP_DIRS).
           # Production apps in APP_DIRS are already published but their .app
@@ -1536,6 +1543,7 @@ jobs:
               python3 -u scripts/run-tests-hybrid.py \
                 --app "$app" \
                 --al-source-dir "../project/$d" \
+                "${API_PAGE_SOURCE_ARGS[@]}" \
                 --preprocessor-symbols "${{ inputs.preprocessor_symbols }}" \
                 --codeunit-range "${{ inputs.codeunit_range }}" \
                 --junit-output "$junit_file" \

@@ -292,6 +292,9 @@ def merge_junit(paths: list[str], out_path: str, total_elapsed: float) -> set[in
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--app", required=True, help="compiled test .app (published+installed already)")
+    ap.add_argument("--api-page-source-dir", action="append", default=[], dest="api_page_source_dirs",
+                    help="AL source of the app under test (repeatable), scanned only for PageType = API "
+                         "pages: a test codeunit with a TestPage of one is routed to websocket (issue #273).")
     ap.add_argument("--al-source-dir", action="append", default=[], dest="al_source_dirs",
                      help="AL source directory to scan for [HandlerFunctions] usage; repeatable. "
                           "Codeunits with no matching source are routed to websocket.")
@@ -342,7 +345,8 @@ def main() -> int:
     print("Test codeunits: " + _ids_str(all_ids))
 
     if args.al_source_dirs:
-        info = classify.classify_al_source(args.al_source_dirs, classify.parse_symbols(args.preprocessor_symbols))
+        info = classify.classify_al_source(args.al_source_dirs, classify.parse_symbols(args.preprocessor_symbols),
+                                           args.api_page_source_dirs)
         hub_ids = sorted(c for c in all_ids if info.get(c, {}).get("needs_websocket", True) is False)
         ws_ids = sorted(c for c in all_ids if c not in hub_ids)
     else:

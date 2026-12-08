@@ -115,6 +115,76 @@ def preprocessor_cases() -> int:
     return failures
 
 
+API_PAGE_APP = """page 86021 ApiJobTasks
+{
+    PageType = API;
+    SourceTable = "Job Task";
+}
+
+page 86022 "Job Task Card X"
+{
+    PageType = Card;
+    SourceTable = "Job Task";
+}
+"""
+
+API_PAGE_TESTS = """codeunit 90273 "Api TestPage"
+{
+    Subtype = Test;
+    TestPermissions = Disabled;
+
+    var
+        ApiJobTasks: TestPage ApiJobTasks;
+
+    [Test]
+    procedure T()
+    begin
+        ApiJobTasks.OpenView();
+    end;
+}
+
+codeunit 90274 "Card TestPage"
+{
+    Subtype = Test;
+    TestPermissions = Disabled;
+
+    [Test]
+    procedure T()
+    var
+        Card: TestPage "Job Task Card X";
+    begin
+        Card.OpenView();
+    end;
+}
+"""
+
+
+def api_page_cases() -> int:
+    """Issue #273: a TestPage of an API page cannot reach its controls on the
+    hub, so its codeunit goes to websocket. The API page usually lives in the
+    app under test, which is passed as api_page_paths."""
+    failures = 0
+    with tempfile.TemporaryDirectory() as app, tempfile.TemporaryDirectory() as test:
+        with open(os.path.join(app, "pages.al"), "w") as f:
+            f.write(API_PAGE_APP)
+        with open(os.path.join(test, "tests.al"), "w") as f:
+            f.write(API_PAGE_TESTS)
+        checks = [
+            (classify.classify_al_source([test], None, [app]), 90273, True,
+             "TestPage of an API page in the app under test -> websocket"),
+            (classify.classify_al_source([test], None, [app]), 90274, False,
+             "TestPage of a Card page stays on the hub"),
+            (classify.classify_al_source([test]), 90273, False,
+             "without the app source the API page is unknown (old behavior)"),
+        ]
+        for info, cuid, expected, why in checks:
+            got = info.get(cuid, {}).get("needs_websocket")
+            ok = got is expected
+            print(f"{'ok  ' if ok else 'FAIL'} cu {cuid}: needs_websocket={got} (want {expected}) — {why}")
+            failures += 0 if ok else 1
+    return failures
+
+
 def main() -> int:
     failures = 0
     with tempfile.TemporaryDirectory() as d:
@@ -129,7 +199,8 @@ def main() -> int:
             failures += 0 if ok else 1
     print(f"{len(CASES) - failures}/{len(CASES)} cases passed")
     pre_failures = preprocessor_cases()
-    return 1 if failures or pre_failures else 0
+    api_failures = api_page_cases()
+    return 1 if failures or pre_failures or api_failures else 0
 
 
 if __name__ == "__main__":
