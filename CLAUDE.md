@@ -171,7 +171,7 @@ section first.
 |---|---|---|
 | `scripts/_bcapp.py` | Shared helper for reading BC `.app` package files. Parses `NavxManifest.xml`, supports R2R packages and the rare `app.json` fallback. Indexes a whole artifact tree by app id and keeps the highest version per id. | `stage-symbols.py`, the entrypoint's stuck-publish topo sort, any future script that needs to walk artifact manifests |
 | `scripts/stage-symbols.py` | Manifest-driven `.alpackages` staging. Walks an artifact tree, indexes every `.app` by id, then copies into the output dir exactly the symbols needed: System.app + Application umbrella + the consumer's transitive dependency closure. Replaces the older glob-based staging that silently missed apps when Microsoft moved files between BC versions. | `bc-test-from-source.yml`, `bc-copilot-blueprint`'s `copilot-setup-steps.yml` |
-| `scripts/publish-app.sh` | Sourceable shared helper exposing `bc_publish_app <path> [dev_url] [auth]`. Reads the response body and only treats 422 as success when it actually says "already" (catches missing-dependency / schema-sync / version-conflict failures that the previous duplicated inline `publish_app` functions silently swallowed). | `run-tests.sh`, all three workflows, `bc-copilot-blueprint`'s `iterate.sh` |
+| `scripts/publish-app.sh` | Sourceable shared helper exposing `bc_publish_app <path> [dev_url] [auth]`. Reads the response body and only treats 422 as success when it actually says "already" (catches missing-dependency / schema-sync / version-conflict failures that the previous duplicated inline `publish_app` functions silently swallowed), and then only when BC's automation API lists that version as installed (`scripts/check-app-installed.py`; an app left published but not installed by a failed upgrade fails). `BC_SCHEMA_UPDATE_MODE` sets the schema update mode (default `forcesync`). Tested against a fake BC by `scripts/test-publish-app.py`. | `run-tests.sh`, all three workflows, `bc-copilot-blueprint`'s `iterate.sh` |
 | `scripts/wait-for-bc-healthy.sh` | Single canonical "block until docker healthcheck reports `healthy`" loop with progress lines every 60s. Replaces 4 previously-inlined copies across the workflows. | All three workflows, `iterate.sh` (could migrate, currently has its own variant) |
 | `scripts/ci-lock.sh` | Machine-wide lease around the BC/SQL container lifecycle. Heartbeat-refreshed lease file, stolen once nobody has touched it for `BC_CI_LOCK_STALE_SECONDS`. `acquire-slot` hands a free slot of an N-slot pool to a job and writes the slot's project name and ports to `$GITHUB_ENV` (`instance_slots` input). | Both reusable workflows and all four examples |
 
@@ -280,6 +280,17 @@ during the bring-up debugging session. The workflow → entrypoint contract:
   context), "missing dependency" (real error, look for `AL1024`),
   "schema sync failure" (real error). `bc_publish_app` reads the
   body to distinguish these.
+- **A benign 422 says BC has the version, not that it's installed.**
+  When a publish's upgrade fails (an upgrade trigger raises an error,
+  or `synchronize` refuses a destructive schema change), BC has already
+  removed the version that was installed and leaves the new one
+  published but not installed. Republishing the same file answers
+  `422 "A duplicate package ID is detected"`. So `bc_publish_app` asks
+  the automation API (`BC_API_URL`, else `BC_API_PORT` on the dev
+  endpoint's host) whether that version is installed before it returns
+  0, and prints the `Microsoft.NAV.unpublish` call that clears a
+  stranded one. If the API can't be reached it keeps the old answer
+  with a warning. Measured on BC 28.5, 2026-12-10.
 - **`Published Application` ≠ `[NAV App Installed App]`.** An app
   can be in `[Published Application]` (and visible in the global
   app list) without being installed for any tenant. The keep set

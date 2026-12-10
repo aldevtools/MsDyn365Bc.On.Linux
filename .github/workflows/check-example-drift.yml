@@ -51,6 +51,13 @@ jobs:
       - name: Third-party dependencies publish in dependency order
         run: python3 scripts/test-sort-apps-for-publish.py
 
+      # bc_publish_app against a fake BC. A 422 that says BC already has the
+      # app is a success only if that version is installed: after a failed
+      # upgrade, BC leaves the new version published but not installed, and
+      # republishing it answers "duplicate package ID".
+      - name: A publish fails for an app BC has but hasn't installed
+        run: python3 scripts/test-publish-app.py
+
       # The platform artifact ships W1 apps under the same ids and versions as
       # the country apps. Picking the W1 Base Application breaks every compile
       # that uses a country field.
