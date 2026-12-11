@@ -134,6 +134,11 @@ services:
       # Diagnostic only — comma-separated patch IDs to skip (e.g. "14,15,15a,15b,checkfile").
       # Used to bisect Cecil patches that may cause AL→C# emission drift. Empty = production.
       BC_DISABLE_PATCHES: ${BC_DISABLE_PATCHES:-}
+      # Opt-in only (default unset = OFF). 1 answers BC's outbound HttpClient approval prompt
+      # ("Allow Always,Allow Once,Block Always,Block Once") with Allow Once, so no
+      # StrMenuHandler runs (StartupHook Patch #43). Off matches a Windows sandbox container,
+      # which shows the prompt (issue #268).
+      BC_AUTO_ALLOW_HTTP: ${BC_AUTO_ALLOW_HTTP:-}
       # Opt-in only (default unset = OFF). Forces TestPageClient.dll's communication
       # channels back to synchronous (CommunicationBroker Async=true -> false), which is
       # what this image did unconditionally until issue #78: it made an empty linked

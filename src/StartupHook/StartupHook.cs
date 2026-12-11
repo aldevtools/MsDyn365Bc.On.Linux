@@ -318,15 +318,16 @@ using System.Threading.Tasks;
 ///   Fix: when Skia returns no bitmap, decode the bytes DrawingStub's GdiPlusPng writes for the
 ///   same source. Anything GdiPlusPng does not handle is refused as before.
 /// Patch #43: HttpClientRequestFilterService.RequestUserPermissionForBlockingOrAllowingRequestFromApplication (Nav.Ncl.dll) — issue #165
+///   OPT-IN: applied only when BC_AUTO_ALLOW_HTTP=1 (issue #268). Off by default.
 ///   A Sandbox tenant asks the user before an extension's first HttpClient request when the
 ///   app has no row in the app setting table: StrMenu "Allow Always,Allow Once,Block Always,
-///   Block Once". A Windows container publishes through the dev endpoint with that setting
-///   on, so a test never sees the prompt. Nobody can answer it in a test session. The hub
-///   used to hide it because it suppressed unhandled UI (Patch #38 ended that): a request to
-///   an unresolvable host then raised "Unhandled UI: StrMenu ..." or returned a default
-///   response with status 200, where Windows sends the request and reports the socket error.
-///   Fix: answer "Allow Once" without asking and without saving a row.
-///   BC_DISABLE_PATCHES=43 restores the prompt.
+///   Block Once". A Windows sandbox container asks too (measured on BC 28.4 sandbox, issue
+///   #268), so a test answers it with a [StrMenuHandler] or fails with "Unhandled UI: StrMenu".
+///   Issue #165 assumed Windows never asks; that came from an onprem comparison. With the
+///   patch on, the prompt is answered "Allow Once" without asking and without saving a row,
+///   so no StrMenuHandler runs and a test that declares one fails "handler not executed".
+///   Keep it off to match a Windows sandbox; turn it on for a suite written against a tier
+///   that never asks. BC_DISABLE_PATCHES=43 still skips it when it is turned on.
 /// Patch #19b: NavSession.InitReportingClientAsync (Nav.Ncl.dll) — BC 29, issue #109
 ///   BC 29 removed NavEnvironment.CustomReportingServiceClient (the factory Patch #19 replaced) and
 ///   kept only DecorateReportingServiceClient, which wraps a client InitReportingClientAsync has
@@ -864,9 +865,10 @@ internal class StartupHook
             PatchWildcardEvaluatorHelper(args.LoadedAssembly);
         }
 
-        // Patch #43: the outbound HttpClient approval prompt cannot be answered in a test
-        // session (issue #165).
-        if (name == "Microsoft.Dynamics.Nav.Ncl")
+        // Patch #43: answer the outbound HttpClient approval prompt with Allow Once (issue #165).
+        // Opt-in with BC_AUTO_ALLOW_HTTP=1: a Windows sandbox asks, and so does this tier by
+        // default (issue #268).
+        if (name == "Microsoft.Dynamics.Nav.Ncl" && IsAutoAllowHttpEnabled())
         {
             PatchHttpClientRequestPrompt(args.LoadedAssembly);
         }
@@ -4619,9 +4621,14 @@ internal class StartupHook
     // On a Sandbox tenant HttpClientRequestFilterService.ApplyRequestFiltering looks the calling
     // app up in the app setting table (2000000201, field 2 "allow HttpClient requests"). With no
     // row it calls RequestUserPermissionForBlockingOrAllowingRequestFromApplication, which opens
-    // a StrMenu when the session allows callbacks. A test session has no user, so with
-    // Patch #38 in place the menu raises "Unhandled UI". The method returns (allow, save):
-    // (true, false) is "Allow Once", which neither asks nor writes a row.
+    // a StrMenu when the session allows callbacks. A test answers it with a StrMenuHandler, as
+    // on a Windows sandbox; without one, Patch #38 makes the menu raise "Unhandled UI". The
+    // method returns (allow, save): (true, false) is "Allow Once", which neither asks nor
+    // writes a row. Only applied with BC_AUTO_ALLOW_HTTP=1 (issue #268).
+
+    // Off unless BC_AUTO_ALLOW_HTTP=1 (issue #268): a Windows sandbox container shows the prompt.
+    private static bool IsAutoAllowHttpEnabled()
+        => (Environment.GetEnvironmentVariable("BC_AUTO_ALLOW_HTTP") ?? "").Trim() == "1";
 
     private static void PatchHttpClientRequestPrompt(Assembly navNcl)
     {

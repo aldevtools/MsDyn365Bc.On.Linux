@@ -74,6 +74,7 @@ Each compiled app is named after its folder: `src/MyApp` becomes
 whole path instead (`apps-Sales-app.app`, `apps-Shipping-app.app`) so
 neither overwrites the other.
 
+| `auto_allow_http` | no | `false` | Answer BC's outbound HttpClient approval prompt ("Allow Always,Allow Once,Block Always,Block Once") with Allow Once, so a test needs no `StrMenuHandler` for it. Default `false`: the prompt appears, as on a Windows sandbox container, and a test answers it with a `StrMenuHandler`. Until issue #268 the image always answered it; set `true` to keep that. Also on `bc-test-prebuilt.yml`. |
 | `test_report` | no | `true` | Writes a test report to the job summary after the tests (failed tests with codeunit, line, expected and actual value; one row per test app; each failure's message and AL call stack) and an error annotation per failed test, up to 10. Built from the JUnit files by `scripts/junit-report.py`; never fails the job. Set `false` if you already publish the JUnit files with your own reporter. |
 
 ### Inputs (prebuilt)

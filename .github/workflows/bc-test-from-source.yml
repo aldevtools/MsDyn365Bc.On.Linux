@@ -356,6 +356,17 @@ on:
         required: false
         type: string
         default: ""
+      auto_allow_http:
+        description: >-
+          Answer BC's outbound HttpClient approval prompt ("Allow Always,Allow
+          Once,Block Always,Block Once") with Allow Once, so a test needs no
+          StrMenuHandler for it. Passed on as BC_AUTO_ALLOW_HTTP=1. Default
+          false: the prompt appears, as on a Windows sandbox container, and a
+          test answers it with a StrMenuHandler. Before issue #268 the image
+          always answered it; set true to keep that behavior.
+        required: false
+        type: boolean
+        default: false
       server_settings:
         description: >-
           Service-tier settings to write into CustomSettings.config before BC
@@ -647,6 +658,8 @@ jobs:
       BC_PUBLISH_TIMEOUT: ${{ inputs.publish_timeout }}
       # Read by the entrypoint before NST starts (issue #218).
       BC_SERVER_SETTINGS: ${{ inputs.server_settings }}
+      # Read by the startup hook: 1 applies Patch #43 (issue #268). Blank keeps the prompt.
+      BC_AUTO_ALLOW_HTTP: ${{ inputs.auto_allow_http && '1' || '' }}
       BC_VERSION: ${{ inputs.bc_version }}
       BC_COUNTRY: ${{ inputs.bc_country }}
       BC_TYPE: ${{ inputs.bc_type }}
