@@ -47,6 +47,10 @@ var authProbe = false; // authenticate through OpenConnection only; never open a
 var renewClientContextBetweenTests = false;
 var selfTestExitCode = false; // run ComputeExitCode's own assertions; no BC connection needed
 const int AuthenticationRejectedExitCode = 2;
+// Locale of the test session: BC_SESSION_LOCALE, a culture name such as de-DE. The service tier takes the
+// Format/Evaluate culture from the client's LCID, not from DefaultLanguage in server_settings (issue #282).
+// Unset or blank keeps 1033 (en-US), the value this runner always used.
+var sessionLcid = ParseSessionLcid(Environment.GetEnvironmentVariable("BC_SESSION_LOCALE"));
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -607,7 +611,7 @@ async Task<(JsonRpc, ClientWebSocket, CancellationTokenSource)> ConnectOnce(
         // The result is the session's UserSettings; its TenantId and ServerExternalSessionId
         // are what the client-services HTTP endpoints identify the session by.
         var userSettings = await rpc.InvokeWithCancellationAsync<JToken>("OpenConnection",
-            new object[] { new { LCID = 1033, DefaultLCID = 1033, TimeZoneId = "UTC", ClientConnectionType = 115, Credentials = new { UserName = user, Password = clientServicesPassword } } }, ct);
+            new object[] { new { LCID = sessionLcid, LocalId = sessionLcid == 1033 ? 0 : sessionLcid, DefaultLCID = sessionLcid, TimeZoneId = "UTC", ClientConnectionType = 115, Credentials = new { UserName = user, Password = clientServicesPassword } } }, ct);
         callbacks.TenantId = userSettings?["TenantId"]?.ToString();
         callbacks.ServerExternalSessionId = userSettings?["ServerExternalSessionId"]?.ToString();
         Log("Connected.");
@@ -620,6 +624,22 @@ async Task<(JsonRpc, ClientWebSocket, CancellationTokenSource)> ConnectOnce(
         sessionEndedCts.Dispose();
         throw;
     }
+}
+
+static int ParseSessionLcid(string? value)
+{
+    value = value?.Trim();
+    if (string.IsNullOrEmpty(value)) return 1033;
+    try
+    {
+        // LCID 4096 (LOCALE_CUSTOM_UNSPECIFIED) is a culture Windows has no locale id for; BC cannot use it.
+        var lcid = System.Globalization.CultureInfo.GetCultureInfo(value).LCID;
+        if (lcid > 0 && lcid != 4096) return lcid;
+    }
+    catch (System.Globalization.CultureNotFoundException) { }
+    Console.Error.WriteLine($"FATAL: BC_SESSION_LOCALE '{value}' is not a culture name with a Windows LCID (a name such as de-DE)");
+    Environment.Exit(1);
+    return 1033;
 }
 
 static bool IsAuthenticationRejection(Exception ex) =>
