@@ -310,7 +310,10 @@ jobs:
       - name: BC logs (on failure)
         if: failure()
         working-directory: bc-linux
-        run: docker compose logs bc | tail -200
+        run: |
+          docker compose logs bc | tail -200
+          echo ""
+          bash scripts/memory-evidence.sh
 
       # Last step, and after the log dump — the containers have to still be
       # ours while that runs. No `docker compose down`: the next job does its
