@@ -876,6 +876,11 @@ execute_chunk() {
     return $rc
 }
 
+# Let the server's change poll pick up the install before the first test
+# (issue #266). Skipped when run-tests-hybrid.py already waited.
+BC_INSTALL_PICKUP_DONE=${BC_INSTALL_PICKUP_DONE:-} "$SCRIPT_DIR/wait-install-pickup.sh"
+export BC_INSTALL_PICKUP_DONE=1
+
 # --- Populate the suite, one part at a time ---
 CHUNK_JUNIT_DIR=$(mktemp -d)
 CHUNK_JUNITS=()
