@@ -12,8 +12,11 @@
 #   17:02:24.54 Updated Metadata version number: 28 ... Reason: 'Extensions'
 #   17:02:25.34 Page build error ... NavPageMetadataExpired. Retrying ...
 #   17:02:25.36 NavNCLFormAlreadyOpenedException
-# So we wait for the "Updated Metadata version number" line that follows the
-# last "Extension install request ending" line in the container log.
+# So we wait for an "Updated Metadata version number ... Reason: 'Extensions'"
+# line that follows the last "Extension <operation> request ending" line in
+# the container log. The operation is "install" for a new app and "upgrade"
+# for a new version of an installed one (a reused container). Other reasons,
+# such as 'UserPersonalization', do not count.
 #
 # If the log cannot be read, or has no install line, we wait one full poll
 # cycle (16 s) instead. If the pickup line does not show up within 30 s, we
@@ -37,11 +40,10 @@ MAX_WAIT_S=30
 # Prints "ready" when a pickup line follows the last install line,
 # "waiting" when it does not yet, "unknown" when the log cannot tell.
 pickup_state() {
-    local log
-    log=$(cd "$REPO_DIR" && docker compose logs --no-color --no-log-prefix bc 2>/dev/null) || { echo unknown; return; }
-    printf '%s\n' "$log" | awk '
-        /Extension install request ending/ { seen = 1; picked = 0 }
-        seen && /Updated Metadata version number/ { picked = 1 }
+    # A log that cannot be read is empty here, which awk reports as "unknown".
+    (cd "$REPO_DIR" && docker compose logs --no-color --no-log-prefix bc 2>/dev/null) | awk '
+        /Extension [a-z]+ request ending/ { seen = 1; picked = 0 }
+        seen && /Updated Metadata version number: .*Reason: .Extensions./ { picked = 1 }
         END { print (!seen ? "unknown" : (picked ? "ready" : "waiting")) }'
 }
 
@@ -50,12 +52,13 @@ if [ "$state" = "unknown" ]; then
     echo "[wait-install-pickup] container log not readable; waiting one poll cycle (${POLL_CYCLE_S}s)"
     sleep "$POLL_CYCLE_S"
 else
-    waited=0
-    while [ "$state" = "waiting" ] && [ "$waited" -lt "$MAX_WAIT_S" ]; do
+    # Reading a long container log takes a second or two, so count wall time.
+    SECONDS=0
+    while [ "$state" = "waiting" ] && [ "$SECONDS" -lt "$MAX_WAIT_S" ]; do
         sleep 1
-        waited=$((waited + 1))
         state=$(pickup_state)
     done
+    waited=$SECONDS
     if [ "$state" = "ready" ]; then
         echo "[wait-install-pickup] server picked up the install (waited ${waited}s)"
     else
