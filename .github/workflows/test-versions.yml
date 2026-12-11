@@ -161,6 +161,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+    # .NET maps a Windows id to an IANA name through ICU, and for some zones ICU gives the old
+    # name (India Standard Time -> Asia/Calcutta). Those names are links in tzdata-legacy. The
+    # image's aspnet:8.0-noble base has that package; the runner does not.
+    - name: Install tzdata-legacy (as in the image)
+      run: sudo apt-get update -q && sudo apt-get install -y -q tzdata-legacy
     - name: Run time zone checks
       run: dotnet run --project tests/timezone -c Release
 
