@@ -203,6 +203,42 @@ on:
         required: false
         type: string
         default: ""
+      database_bak:
+        description: >-
+          Path of a backup inside sql_image, e.g. a prebuilt database baked into
+          your own SQL image: a backup of a BC database of exactly this
+          bc_version. BC restores it instead of the artifact's database and
+          keeps every app in it (no clearing, no test framework republish), so
+          its apps need no publish. The boot publishes only the Test Runner
+          Extension, whose install creates the tenant encryption key. Private images need registry_username and
+          the registry_password secret. Empty (default) = the artifact's
+          database.
+        required: false
+        type: string
+        default: ""
+      registry_username:
+        description: >-
+          User for docker login to the registry of sql_image; the login is
+          kept inside this job. Needs the registry_password secret.
+        required: false
+        type: string
+        default: ""
+      skip_publish_app_ids:
+        description: >-
+          Comma-separated app IDs from app_dirs/test_app_dirs that are compiled
+          but not published, because the prebuilt database already has them in
+          this version. Only used together with database_bak.
+        required: false
+        type: string
+        default: ""
+      backup_database:
+        description: >-
+          After publishing, back up the BC database to database.bak and upload
+          it as artifact database-<artifact_name_suffix>. Used to build a
+          prebuilt database for database_bak.
+        required: false
+        type: boolean
+        default: false
       extra_apps:
         description: >-
           Newline-separated names of Microsoft apps from the BC artifact to
@@ -655,6 +691,11 @@ on:
         default: false
 
     secrets:
+      registry_password:
+        description: >-
+          Password or token for registry_username (docker login to the
+          registry of sql_image).
+        required: false
       bc_license:
         description: >-
           Optional ISV/developer BC license, base64-encoded.
@@ -763,6 +804,41 @@ jobs:
           echo "::error::rdlc_renderer: true also needs rdlc_trust_layouts: true. RDLC layout code runs unsandboxed as root in the bc container (see CLAUDE.md, RDLC rendering)."
           exit 1
 
+      # Job-local docker config: a login in ~/.docker/config.json outlives the
+      # token and breaks later pulls on a self-hosted runner. Every later
+      # docker call in this job reads DOCKER_CONFIG from $GITHUB_ENV.
+      - name: Log in to the registry of sql_image
+        if: ${{ inputs.registry_username != '' }}
+        env:
+          REGISTRY_USERNAME: ${{ inputs.registry_username }}
+          REGISTRY_PASSWORD: ${{ secrets.registry_password }}
+          SQL_IMAGE: ${{ inputs.sql_image }}
+        run: |
+          set -e
+          [ -n "$REGISTRY_PASSWORD" ] || { echo "::error::registry_username needs the registry_password secret"; exit 1; }
+          [ -n "$SQL_IMAGE" ] || { echo "::error::registry_username needs an sql_image to log in for"; exit 1; }
+          # The first path segment is a registry host only if it has a dot, a
+          # port or is localhost; otherwise the image is on Docker Hub
+          # (mssql:2022, org/img:tag).
+          first="${SQL_IMAGE%%/*}"
+          if [ "$first" != "$SQL_IMAGE" ] && { [[ "$first" == *.* ]] || [[ "$first" == *:* ]] || [ "$first" = localhost ]; }; then
+            registry="$first"
+          else
+            registry=docker.io
+          fi
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          # A job-local DOCKER_CONFIG hides CLI plugins installed under
+          # ~/.docker/cli-plugins — docker compose among them. GH-hosted
+          # runners ship compose as a PATH binary too, self-hosted runners
+          # often only have the plugin, so carry the plugins over.
+          if [ -d "$HOME/.docker/cli-plugins" ]; then
+            mkdir -p "$DOCKER_CONFIG/cli-plugins"
+            cp -a "$HOME/.docker/cli-plugins/." "$DOCKER_CONFIG/cli-plugins/"
+          fi
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$registry" -u "$REGISTRY_USERNAME" --password-stdin
+
       - name: Download BC artifacts + pull docker images (parallel)
         env:
           BC_RUNNER_IMAGE: ${{ inputs.runner_image || (inputs.rdlc_renderer && format('ghcr.io/{0}/bc-runner:rdlc', vars.IMAGE_NAMESPACE || 'aldevtools/msdyn365bc.on.linux')) || (vars.IMAGE_NAMESPACE && format('ghcr.io/{0}/bc-runner:latest', vars.IMAGE_NAMESPACE)) || '' }}
@@ -805,11 +881,23 @@ jobs:
       # ─── Phase 3: figure out the BC_KEEP_APP_IDS for the entrypoint ──
       # Must run BEFORE 'docker compose up' so the env propagates into
       # the container's selective filter step at DB setup time.
+      - name: Use the prebuilt database
+        if: ${{ inputs.database_bak != '' }}
+        env:
+          DATABASE_BAK: ${{ inputs.database_bak }}
+        run: |
+          {
+            echo "BC_DATABASE_BAK=$DATABASE_BAK"
+            echo "BC_CLEAR_ALL_APPS=none"
+          } >> "$GITHUB_ENV"
+
       - name: Resolve apps to keep in BC database
+        if: ${{ inputs.database_bak == '' }}
         env:
           APP_DIRS: ${{ inputs.app_dirs }}
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
           EXTRA_APPS: ${{ inputs.extra_apps }}
+          BACKUP_DATABASE: ${{ inputs.backup_database }}
         run: |
           bash bc-linux/scripts/workflow-summary.sh begin RESOLVE "Resolve apps to keep"
           # Walk the consumer's app.json files (production + test) AND
@@ -839,6 +927,11 @@ jobs:
               ARGS+=(--extra-app-name "$name")
             fi
           done <<< "$EXTRA_APPS"
+          # The backup step removes the Test Runner Extension through the
+          # automation API, which needs _Exclude_APIV2_ installed.
+          if [ "$BACKUP_DATABASE" = "true" ]; then
+            ARGS+=(--extra-app-name "_Exclude_APIV2_")
+          fi
           KEEP_IDS=$(python3 bc-linux/scripts/resolve-keep-app-ids.py \
             "${ARGS[@]}" \
             --artifact-dir "$BC_ARTIFACTS_DIR")
@@ -1474,6 +1567,13 @@ jobs:
       # Opt-in (see verify_authentication input below). When enabled, this
       # must run before the positive-only publish/smoke path: the former
       # Patch #16b made every later step green even with a wrong password.
+      - name: Check that BC restored the prebuilt database
+        if: ${{ inputs.database_bak != '' }}
+        working-directory: bc-linux
+        run: |
+          docker compose logs bc 2>&1 | grep -q "Restoring .* from the prebuilt database" \
+            || { echo "::error::BC did not restore the prebuilt database (entrypoint without BC_DATABASE_BAK?)"; exit 1; }
+
       - name: Verify NavUserPassword authentication
         if: ${{ inputs.verify_authentication }}
         working-directory: bc-linux
@@ -1490,6 +1590,8 @@ jobs:
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
           EXTRA_SYMBOLS_ARTIFACT_NAME: ${{ inputs.extra_symbols_artifact_name }}
           EXTRA_SYMBOLS_ARTIFACT_SUBDIR: ${{ inputs.extra_symbols_artifact_subdir }}
+          DATABASE_BAK: ${{ inputs.database_bak }}
+          SKIP_PUBLISH_APP_IDS: ${{ inputs.skip_publish_app_ids }}
         run: |
           set -e
           # shellcheck disable=SC1091
@@ -1514,7 +1616,7 @@ jobs:
           # AL1024 ("Symbols for the requested app X could not be found in the
           # database") even though compile succeeded. Publish them first so the
           # consumer's apps can depend on them.
-          if [ -n "$EXTRA_SYMBOLS_ARTIFACT_NAME" ]; then
+          if [ -n "$EXTRA_SYMBOLS_ARTIFACT_NAME" ] && [ -z "$DATABASE_BAK" ]; then
             EXTRA_SRC="extra-symbols"
             [ -n "$EXTRA_SYMBOLS_ARTIFACT_SUBDIR" ] && EXTRA_SRC="extra-symbols/$EXTRA_SYMBOLS_ARTIFACT_SUBDIR"
             # In dependency order, not glob order: an app whose dependency sorts
@@ -1532,19 +1634,89 @@ jobs:
               done
             fi
           fi
+          SKIPPED_COUNT=0
+          # A restored database has the old versions of our apps installed. By
+          # default BC recompiles their installed dependents on every publish,
+          # and a changed signature breaks that recompile. skip_publish_app_ids
+          # must not list an app whose dependencies changed, so every dependent
+          # of a changed app is published from build/ later in this loop anyway;
+          # skip BC's recompile.
+          if [ -n "$DATABASE_BAK" ]; then
+            export BC_DEPENDENCY_PUBLISHING=ignore
+          fi
           while IFS= read -r d; do
             [ -z "$d" ] && continue
             app="build/$(app_artifact_name "$d" "${ALL_APP_DIRS[@]}").app"
             [ -f "$app" ] || { echo "missing: $app"; exit 1; }
+            if [ -n "$DATABASE_BAK" ] && [ -n "$SKIP_PUBLISH_APP_IDS" ]; then
+              app_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig"))["id"].lower())' "project/$d/app.json")
+              if [[ ",${SKIP_PUBLISH_APP_IDS,,}," == *",$app_id,"* ]]; then
+                echo ">>> Skipping $app (unchanged in the prebuilt database)"
+                SKIPPED_COUNT=$((SKIPPED_COUNT + 1))
+                continue
+              fi
+            fi
             echo ">>> Publishing $app"
             bc_publish_app "$app" "$DEV" "$AUTH" || exit 1
             PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
           done <<< "$APP_DIRS"$'\n'"$TEST_APP_DIRS"
           bash bc-linux/scripts/workflow-summary.sh count apps_published "$PUBLISHED_COUNT"
+          bash bc-linux/scripts/workflow-summary.sh count apps_skipped "$SKIPPED_COUNT"
           # Track compile count too — same loop iteration shape, runs after compile.
           COMPILED_COUNT=$(ls build/*.app 2>/dev/null | wc -l)
           bash bc-linux/scripts/workflow-summary.sh count apps_compiled "$COMPILED_COUNT"
           bash bc-linux/scripts/workflow-summary.sh end PUBLISH
+
+      - name: Back up the BC database
+        if: ${{ inputs.backup_database }}
+        working-directory: bc-linux
+        env:
+          AUTH: "BCRUNNER:Admin123!"
+        run: |
+          set -euo pipefail
+          mkdir -p ../database
+          # The Test Runner Extension must not ride along in the backup: an
+          # older backup would keep an older extension, and a restore would
+          # not install it, so its install codeunit would not create the
+          # tenant encryption key. Uninstall and unpublish it with BC's
+          # automation API (the dev endpoint has no DELETE); every restore
+          # then publishes the image's current extension at boot. The
+          # company segment in the URL is what lets the API run without
+          # ServicesDefaultCompany. Nothing depends on the extension, so
+          # nothing blocks the unpublish.
+          APP_ID=$(docker compose exec -T bc python3 -c 'import zipfile,re; m=zipfile.ZipFile("/bc/testrunner/TestRunner.app").read("NavxManifest.xml").decode("utf-8-sig"); print(re.search("Id=\"([^\"]+)\"", m).group(1))')
+          [ -n "$APP_ID" ] || { echo "::error::could not read the Test Runner Extension app id from /bc/testrunner/TestRunner.app"; exit 1; }
+          API="http://localhost:${BC_API_PORT:-7052}/BC/api/microsoft/automation/v2.0"
+          COMPANY_ID=$(curl -sf -u "$AUTH" "$API/companies" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"][0]["id"])') \
+            || { echo "::error::the automation API did not list a company (is _Exclude_APIV2_ installed?)"; exit 1; }
+          EXT="$API/companies($COMPANY_ID)/extensions"
+          # The entity key is the package id, not the app id.
+          PACKAGE_ID=$(curl -sf -u "$AUTH" "$EXT?\$filter=id%20eq%20$APP_ID" \
+            | python3 -c 'import json,sys; v=json.load(sys.stdin)["value"]; print(v[0]["packageId"] if v else "")')
+          if [ -n "$PACKAGE_ID" ]; then
+            for action in uninstall unpublish; do
+              curl -sf -u "$AUTH" -X POST -H "Content-Type: application/json" -d '{}' \
+                "$EXT($PACKAGE_ID)/Microsoft.NAV.$action" >/dev/null \
+                || { echo "::error::automation API $action of the Test Runner Extension ($APP_ID) failed"; exit 1; }
+            done
+          fi
+          LEFT=$(curl -sf -u "$AUTH" "$EXT?\$filter=id%20eq%20$APP_ID" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["value"]))')
+          [ "$LEFT" = "0" ] || { echo "::error::the Test Runner Extension ($APP_ID) is still published"; exit 1; }
+          echo "Test Runner Extension ($APP_ID) is not in the database"
+          docker compose exec -T -e DB="${BC_DATABASE:-CRONUS}" sql bash -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -C -No -b -Q "BACKUP DATABASE [$DB] TO DISK=N'"'"'/var/opt/mssql/data/database.bak'"'"' WITH COPY_ONLY, COMPRESSION, INIT"'
+          # tmpfs: docker cp cannot read it, stream the file instead
+          docker compose exec -T sql cat /var/opt/mssql/data/database.bak > ../database/database.bak
+          docker compose exec -T sql rm -f /var/opt/mssql/data/database.bak
+          ls -l ../database/database.bak
+
+      - name: Upload the BC database
+        if: ${{ inputs.backup_database }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: database-${{ inputs.artifact_name_suffix }}
+          path: database/database.bak
+          retention-days: 1
+          compression-level: 0
 
       - name: Run AL tests
         working-directory: bc-linux
