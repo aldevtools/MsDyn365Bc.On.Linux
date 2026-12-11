@@ -949,10 +949,10 @@ if [ "$DB_EXISTS" != "1" ]; then
     # sqlcmd here runs without -b, so a failed RESTORE (a wrong $BAK_PATH, a
     # corrupt backup) leaves no error behind and the boot would go on against
     # whatever state the sql container happens to be in. Check the database
-    # actually appeared.
-    DB_EXISTS=$($SQLCMD -h -1 -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name='$BC_DATABASE'" 2>/dev/null | tr -d '[:space:]')
-    if [ "$DB_EXISTS" != "1" ]; then
-        log_step "ERROR: $BC_DATABASE is not in sys.databases after the RESTORE — is $BAK_PATH a backup this SQL Server can read?"
+    # is there and online: a restore that stops partway leaves it RESTORING.
+    DB_ONLINE=$($SQLCMD -h -1 -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name='$BC_DATABASE' AND state_desc='ONLINE'" 2>/dev/null | tr -d '[:space:]')
+    if [ "$DB_ONLINE" != "1" ]; then
+        log_step "ERROR: $BC_DATABASE is not online after the RESTORE — is $BAK_PATH a backup this SQL Server can read?"
         exit 1
     fi
     log_step "$BC_DATABASE restored."
@@ -1037,11 +1037,10 @@ fi
 # BC 28.4, EnableEncryption succeeds and EncryptText returns 344 bytes of real
 # ciphertext instead of the pass-through proxy's 16.
 # A prebuilt database records the key file name of the machine that made it;
-# the file is not here, so every decrypt would fail. Forget it: the tenant then
-# records no key at all — neither BC nor the Test Runner Extension creates a
-# new one today — so AL encryption calls fail the same way they do on any tier
-# without a key (see the encryption report after the Test Runner Extension
-# publish).
+# the file is not here, so every decrypt would fail. Forget it. A backup made by
+# the workflow's backup_database step does not contain the Test Runner
+# Extension, so the boot installs it fresh and its install codeunit creates a
+# new key (see the encryption report after the Test Runner Extension publish).
 if [ -n "${BC_DATABASE_BAK:-}" ]; then
     $SQLCMD_DB -Q "UPDATE [\$ndo\$tenantproperty] SET encryptionkeyfilename = NULL;" 2>/dev/null
     log_step "Prebuilt database: cleared the tenant encryption key of the machine that built it"
@@ -2045,7 +2044,11 @@ PYEOF
         # the sandbox DB but are needed by most real test apps.
         # The selective/keep-set path above handles this when BC_KEEP_APP_IDS
         # is set; this block covers the interactive / Codespace case.
-        if [ -z "${BC_KEEP_APP_IDS:-}" ]; then
+        # A prebuilt database (BC_DATABASE_BAK) already has the apps it was
+        # built with installed, so it gets only the Test Runner Extension below.
+        if [ -n "${BC_DATABASE_BAK:-}" ]; then
+            echo "[entrypoint] Prebuilt database: keeping its apps, publishing only the Test Runner Extension"
+        elif [ -z "${BC_KEEP_APP_IDS:-}" ]; then
             echo "[entrypoint] Publishing test toolkit apps (default flow)..."
             TF_INSTALL_ORDER=$(python3 - "$ARTIFACTS" << 'PYEOF'
 import sys
