@@ -25,28 +25,29 @@
 # the final FROM expands it to empty -- "base name should not be blank".
 ARG BASE_IMAGE
 
-# resolute = Ubuntu 26.04, the suite carrying fex-emu-armv8.4 2608~1-3~r: the same
-# build the arm64 measurements were taken on. armv8.4 is right for this CPU --
-# /proc/cpuinfo advertises both `atomics` (FEAT_LSE) and `uscat` (FEAT_LSE2), and
-# the microarch level determines how expensive FEX's x86 store-ordering emulation is.
+# resolute = Ubuntu 26.04, the suite the arm64 measurements were taken on.
+# armv8.4 is right for Snapdragon X / Oryon: /proc/cpuinfo advertises both
+# `atomics` (FEAT_LSE) and `uscat` (FEAT_LSE2), and the microarch level
+# determines how expensive FEX's x86 store-ordering emulation is.
 FROM --platform=linux/arm64 ubuntu:26.04 AS fexstage
-# Pinned rather than "whatever the PPA has today": FEX's x86 memory-model and
-# signal handling are exactly what this stack depends on, so a PPA bump must be a
-# deliberate, reviewable diff -- not something that silently rides along on the
-# next image rebuild and changes SQL Server's stability underneath you.
-# 2608~1-3~r is the build the arm64 measurements were taken on.
+# Pinned rather than "whatever the PPA has today": FEX's x86 memory model and
+# signal handling are exactly what this stack depends on, so a FEX bump must be
+# a deliberate, reviewable diff. Keep FEX_VERSION equal to the one in
+# scripts/setup-arm64-host.sh (the arm64 lint workflow checks this).
+#
+# FEX_VERSION is the upstream release; PPA versions look like 2612.1-1~r
+# (release, packaging revision, series), so the install matches "$FEX_VERSION-*".
+# The PPA keeps only its newest build. When it moves on, this build fails
+# instead of installing a different FEX, and the pin has to be raised.
 ARG FEX_PACKAGE=fex-emu-armv8.4
-ARG FEX_VERSION=2608~1-3~r
+ARG FEX_VERSION=2612.1
 RUN set -eux; \
     apt-get update -qq; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
         software-properties-common ca-certificates; \
     add-apt-repository -y ppa:fex-emu/fex; \
     apt-get update -qq; \
-    # Fail loudly if the pinned version is gone, rather than silently installing a
-    # different one: `apt-get install pkg=version` errors when the version is
-    # unavailable, which is the behaviour we want.
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${FEX_PACKAGE}=${FEX_VERSION}"; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${FEX_PACKAGE}=${FEX_VERSION}-*"; \
     FEX --version 2>&1 | head -2 || true
 
 # Everything goes under /usr, never /lib. Both base images are merged-usr distros

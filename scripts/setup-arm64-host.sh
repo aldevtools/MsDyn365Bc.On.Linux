@@ -10,7 +10,8 @@
 #   1. docker + compose v2 + buildx        (Ubuntu's docker.io by default;
 #                                           --docker-ce for Docker's own repo)
 #   2. FEX-Emu from ppa:fex-emu/fex        (microarch build chosen from
-#                                           /proc/cpuinfo)
+#                                           /proc/cpuinfo; version pinned to
+#                                           FEX_VERSION below and held)
 #   3. the FEX-x86_64 binfmt_misc handler  (so `platform: linux/amd64`
 #                                           containers run without extra flags)
 #   4. optionally the arm64 .NET 8 SDK     (--with-dotnet; only needed to hack
@@ -34,6 +35,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 CHECK_ONLY=0; ASSUME_YES=0; DOCKER_CE=0; WITH_DOTNET=0
 FEX_PPA="ppa:fex-emu/fex"
+# The FEX release to install. Keep it equal to FEX_VERSION in
+# src/Dockerfile.fex-graft (the arm64 lint workflow checks this). The PPA keeps
+# only its newest build, so when it moves on, the install below fails and says
+# so; raise both values together in a reviewed change.
+FEX_VERSION=2612.1
 OVERLAY="docker-compose.arm64.yml"
 
 while [ $# -gt 0 ]; do
@@ -168,15 +174,30 @@ if command -v docker >/dev/null; then
 fi
 
 # ── 3. FEX-Emu ────────────────────────────────────────────────────────────────
+# Versions in the PPA look like 2612.1-1~n (upstream release, packaging
+# revision, Ubuntu series), so the pin matches the upstream part only.
 if command -v FEX >/dev/null; then
-  ok "FEX present ($(command -v FEX))"
+  INSTALLED=$(dpkg-query -W -f '${Version}' "$FEX_PKG" 2>/dev/null || true)
+  case "$INSTALLED" in
+    "$FEX_VERSION"-*) ok "FEX $INSTALLED present ($(command -v FEX))" ;;
+    *) warn "FEX present, but $FEX_PKG is '${INSTALLED:-not a PPA package}', not the tested $FEX_VERSION" ;;
+  esac
 else
   todo "FEX-Emu is not installed"
-  if ask "add $FEX_PPA and install $FEX_PKG + fex-emu-binfmt64?"; then
+  if ask "add $FEX_PPA and install $FEX_PKG + fex-emu-binfmt64 $FEX_VERSION (and hold them)?"; then
     command -v add-apt-repository >/dev/null || sudo apt-get install -y -qq software-properties-common
     if sudo add-apt-repository -y "$FEX_PPA"; then
-      sudo apt-get install -y -qq "$FEX_PKG" fex-emu-binfmt64 \
-        || { bad "FEX install failed — check that the PPA has a build for this release"; NEED=1; }
+      # apt fails when the pinned version is gone, instead of installing another.
+      if sudo apt-get install -y -qq "$FEX_PKG=$FEX_VERSION-*" "fex-emu-binfmt64=$FEX_VERSION-*"; then
+        # Held so a later `apt upgrade` does not change the emulator under SQL
+        # Server without anyone deciding to. Undo: sudo apt-mark unhold <pkgs>
+        sudo apt-mark hold "$FEX_PKG" fex-emu-binfmt64 >/dev/null \
+          && ok "FEX $FEX_VERSION installed and held (undo: sudo apt-mark unhold $FEX_PKG fex-emu-binfmt64)"
+      else
+        bad "could not install FEX $FEX_VERSION. The PPA keeps only its newest build; if"
+        bad "  $FEX_VERSION is gone, FEX_VERSION here and in src/Dockerfile.fex-graft needs raising."
+        NEED=1
+      fi
     else
       bad "could not add $FEX_PPA"; NEED=1
     fi
@@ -236,11 +257,12 @@ if [ "$WITH_DOTNET" = 1 ]; then
   if command -v dotnet >/dev/null; then
     ok "dotnet present ($(dotnet --version 2>/dev/null))"
   elif ask "install the arm64 .NET 8 SDK to ~/.dotnet (no root)?"; then
-    curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
-      && bash /tmp/dotnet-install.sh --channel 8.0 --install-dir "$HOME/.dotnet" \
+    DND=$(mktemp -d)
+    curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$DND/dotnet-install.sh" \
+      && bash "$DND/dotnet-install.sh" --channel 8.0 --install-dir "$HOME/.dotnet" \
       && ok "installed to ~/.dotnet — add it to PATH: export PATH=\"\$HOME/.dotnet:\$PATH\"" \
       || bad "dotnet install failed"
-    rm -f /tmp/dotnet-install.sh
+    rm -rf "$DND"
   fi
 fi
 
@@ -253,16 +275,23 @@ if command -v FEX >/dev/null; then
   # The basename MUST stay "busybox": busybox dispatches on argv[0] and exits
   # 127 with "applet not found" under any other name, which looks exactly like
   # an emulation failure and is not one.
-  BBX=/tmp/bc-arm64-check.fex/busybox
-  if [ ! -x "$BBX" ]; then
-    D=$(mktemp -d)
-    if curl -fsSL --max-time 120 \
-        "http://archive.ubuntu.com/ubuntu/pool/main/b/busybox/busybox-static_1.36.1-6ubuntu3_amd64.deb" \
-        -o "$D/bb.deb" 2>/dev/null \
-       && (cd "$D" && ar x bb.deb && tar xf data.tar.* ./usr/bin/busybox 2>/dev/null); then
-      install -D -m 0755 "$D/usr/bin/busybox" "$BBX"
+  #
+  # Fetched over https and checked against a pinned sha256 before it runs, in a
+  # fresh private directory that is removed afterwards. The deb is the Ubuntu
+  # 24.04 release build, which stays in the archive for that release's lifetime.
+  BB_URL="https://archive.ubuntu.com/ubuntu/pool/main/b/busybox/busybox-static_1.36.1-6ubuntu3_amd64.deb"
+  BB_SHA256=9936a597976a42088f977bfb204b84f02615feb42bb732ff1fdb8bef5b5c13f4
+  BBD=$(mktemp -d)
+  trap 'rm -rf "$BBD"' EXIT
+  BBX="$BBD/busybox"
+  if curl -fsSL --max-time 120 "$BB_URL" -o "$BBD/bb.deb" 2>/dev/null; then
+    if printf '%s  %s\n' "$BB_SHA256" "$BBD/bb.deb" | sha256sum -c --quiet 2>/dev/null; then
+      (cd "$BBD" && ar x bb.deb && tar xf data.tar.* ./usr/bin/busybox 2>/dev/null) \
+        && install -m 0755 "$BBD/usr/bin/busybox" "$BBX"
+    else
+      bad "the x86-64 test binary did not match its pinned sha256 — not running it"
+      NEED=1
     fi
-    rm -rf "$D"
   fi
   if [ -x "$BBX" ]; then
     if "$BBX" echo fex-ok 2>/dev/null | grep -qx fex-ok; then

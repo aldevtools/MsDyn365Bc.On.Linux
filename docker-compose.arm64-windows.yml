@@ -27,7 +27,9 @@ services:
   # or a Docker Desktop restart silently reverts x86-64 emulation to QEMU -- under
   # which SQL Server segfaults instantly. Re-running on every `up` is the fix.
   binfmt:
-    image: alpine:3.20
+    # A supported Alpine release (3.25, end of life 2028-11). This container runs
+    # privileged, so do not let it fall behind security support.
+    image: alpine:3.25
     platform: linux/arm64      # native: this container must NOT need emulation
     privileged: true           # binfmt_misc is not writable otherwise
     network_mode: none

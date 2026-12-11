@@ -21,8 +21,8 @@ on:
   workflow_dispatch:
     inputs:
       fex_version:
-        description: FEX package version from ppa:fex-emu/fex (Ubuntu 26.04 "resolute" suite)
-        default: 2608~1-3~r
+        description: FEX release from ppa:fex-emu/fex, e.g. 2612.1. Empty uses the pin in src/Dockerfile.fex-graft.
+        default: ""
   push:
     branches: [master]
     paths:
@@ -113,14 +113,20 @@ jobs:
           echo "sql_fex=$REGISTRY/$owner/msdyn365bc.on.linux/mssql:2022-fex"       >> "$GITHUB_OUTPUT"
           echo "Publishing to '$owner'; bc base = $bc_base"
 
-      - name: Build and push the FEX variants
+      # Build into the local image store, prove the image works, and only then
+      # push. Pushing first would publish a broken graft to the tags
+      # docker-compose.arm64-windows.yml pulls, and the check would only report it.
+      - name: Build the FEX variants
         env:
-          FEX_VERSION: ${{ inputs.fex_version || '2608~1-3~r' }}
+          FEX_VERSION: ${{ inputs.fex_version }}
           BC_BASE: ${{ steps.tags.outputs.bc_base }}
           BC_FEX: ${{ steps.tags.outputs.bc_fex }}
           SQL_FEX: ${{ steps.tags.outputs.sql_fex }}
         run: |
           set -euo pipefail
+          # Empty FEX_VERSION: leave the build arg out so the Dockerfile's pin applies.
+          fex_arg=()
+          [ -n "$FEX_VERSION" ] && fex_arg=(--build-arg "FEX_VERSION=$FEX_VERSION")
           for pair in "$BC_BASE|$BC_FEX" "$SQL_BASE|$SQL_FEX"; do
             base="${pair%%|*}"; out="${pair##*|}"
             echo "::group::$out"
@@ -128,9 +134,9 @@ jobs:
               --platform linux/amd64 \
               -f src/Dockerfile.fex-graft \
               --build-arg BASE_IMAGE="$base" \
-              --build-arg FEX_VERSION="$FEX_VERSION" \
+              "${fex_arg[@]}" \
               -t "$out" \
-              --push \
+              --load \
               src/
             echo "::endgroup::"
           done
@@ -140,7 +146,7 @@ jobs:
       # with "permission denied" on exec. So run an actual x86-64 binary from the
       # grafted image through FEX -- as uid 10001, because the mssql image runs as
       # that user with no HOME, which is its own documented failure mode.
-      - name: Verify FEX actually executes x86-64 code in the pushed images
+      - name: Verify FEX executes x86-64 code in the built images
         env:
           BC_FEX: ${{ steps.tags.outputs.bc_fex }}
           SQL_FEX: ${{ steps.tags.outputs.sql_fex }}
@@ -154,3 +160,12 @@ jobs:
             [ "$out" = "fex-ok" ] || { echo "FEX did not run x86-64 code in $img: $out"; exit 1; }
             echo "ok"
           done
+
+      - name: Push the verified images
+        env:
+          BC_FEX: ${{ steps.tags.outputs.bc_fex }}
+          SQL_FEX: ${{ steps.tags.outputs.sql_fex }}
+        run: |
+          set -euo pipefail
+          docker push "$BC_FEX"
+          docker push "$SQL_FEX"

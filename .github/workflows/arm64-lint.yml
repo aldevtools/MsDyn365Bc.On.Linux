@@ -11,6 +11,7 @@ on:
       - scripts/_arm64-compose.sh
       - scripts/arm64-*.sh
       - scripts/setup-arm64-host.sh
+      - src/Dockerfile.fex-graft
       - .github/workflows/arm64-lint.yml
   push:
     branches: [master]
@@ -20,6 +21,7 @@ on:
       - scripts/_arm64-compose.sh
       - scripts/arm64-*.sh
       - scripts/setup-arm64-host.sh
+      - src/Dockerfile.fex-graft
       - .github/workflows/arm64-lint.yml
 
 permissions:
@@ -46,3 +48,13 @@ jobs:
         run: |
           shellcheck -S warning -e SC2086,SC1091 \
             scripts/_arm64-compose.sh scripts/arm64-*.sh scripts/setup-arm64-host.sh
+
+      - name: FEX pin matches in both places
+        # The Linux host installs FEX from setup-arm64-host.sh, the Windows images
+        # get it from Dockerfile.fex-graft. Both must name the same release.
+        run: |
+          set -euo pipefail
+          host=$(sed -n 's/^FEX_VERSION=//p' scripts/setup-arm64-host.sh)
+          image=$(sed -n 's/^ARG FEX_VERSION=//p' src/Dockerfile.fex-graft)
+          echo "setup-arm64-host.sh: $host, Dockerfile.fex-graft: $image"
+          [ -n "$host" ] && [ "$host" = "$image" ]

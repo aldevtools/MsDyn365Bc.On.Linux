@@ -63,7 +63,7 @@ ok "compose v2 $(docker compose version --short 2>/dev/null)"
 
 # One probe container for the remaining VM-side facts, so this costs one
 # container start rather than four.
-PROBE=$(docker run --rm --platform linux/arm64 alpine:3.20 sh -c \
+PROBE=$(docker run --rm --platform linux/arm64 alpine:3.25 sh -c \
   'printf "%s|%s|%s|%s\n" "$(getconf PAGESIZE)" "$(awk "/MemTotal/{print \$2}" /proc/meminfo)" "$(nproc)" "$(grep -m1 Features /proc/cpuinfo | cut -d: -f2)"' 2>/dev/null)
 PAGESIZE=${PROBE%%|*}; REST=${PROBE#*|}; VM_KB=${REST%%|*}; REST=${REST#*|}
 VM_CPUS=${REST%%|*}; CPUFLAGS=${REST#*|}
@@ -104,7 +104,7 @@ esac
 
 # First boot pulls ~3 GB of images and downloads ~2 GB of BC artifacts into
 # volumes. Running out mid-restore fails inside SQL and reads as corruption.
-DISK_GB=$(docker run --rm --platform linux/arm64 alpine:3.20 sh -c 'df -Pk / | awk "NR==2{print int(\$4/1048576)}"' 2>/dev/null)
+DISK_GB=$(docker run --rm --platform linux/arm64 alpine:3.25 sh -c 'df -Pk / | awk "NR==2{print int(\$4/1048576)}"' 2>/dev/null)
 if [ -n "$DISK_GB" ] && [ "$DISK_GB" -lt 25 ] 2>/dev/null; then
   warn "only ${DISK_GB} GB free in the VM; first boot needs ~25 GB (images + artifacts + DB)"
 elif [ -n "$DISK_GB" ]; then

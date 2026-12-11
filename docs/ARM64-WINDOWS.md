@@ -67,6 +67,27 @@ newest backup and recreates BC. After a Docker Desktop restart, run
 `arm64-windows-up.sh` again; it does the same. `--fresh` on either skips the
 restore and starts from the demo database.
 
+### This changes x86-64 emulation for all of Docker Desktop
+
+The `binfmt` service registers FEX as the x86-64 handler and **disables Docker
+Desktop's QEMU handler for the whole VM**, not only for this stack. From then
+on, every other amd64 image that does not contain FEX fails to start with a bare
+`permission denied` (see "The binfmt handler must be registered `POC`" below).
+This lasts until Docker Desktop restarts, or until you undo it.
+
+To undo it without restarting Docker Desktop:
+
+```bash
+docker run --rm --privileged --platform linux/arm64 alpine:3.25 sh -c '
+  mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc 2>/dev/null
+  echo -1 > /proc/sys/fs/binfmt_misc/FEX-x86_64
+  echo 1  > /proc/sys/fs/binfmt_misc/x86_64'
+```
+
+The first `echo` removes the FEX handler, the second turns QEMU back on.
+Restarting Docker Desktop (or `wsl --shutdown`) does the same. The next
+`arm64-windows-up.sh` or `arm64-recover.sh` registers FEX again.
+
 ## Why this is different from arm64 Linux
 
 `docker-compose.arm64.yml` bind-mounts `/usr/bin/FEX` and the aarch64 loader from
@@ -90,6 +111,10 @@ need `BC_COMPOSE_FILES` set by hand.
 
 Measured 2026-08-13/14 on a Snapdragon X Elite X1E78100 (12 cores, 32 GB),
 Windows 11 26200, Docker Desktop 4.86, WSL2 kernel 6.18, FEX 2608 armv8.4.
+
+The images and `setup-arm64-host.sh` now pin FEX 2612.1. The FEX PPA keeps only
+its newest build and no longer has 2608, so that pin could not be kept. These
+findings have not been repeated on 2612.1.
 
 ### Docker Desktop's stock QEMU cannot run SQL Server at all
 
