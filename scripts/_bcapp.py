@@ -67,19 +67,26 @@ def _read_inner_navx(data: bytes) -> dict | None:
     """Read NavxManifest.xml out of a nested .app blob (R2R inner app)."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as inner_z:
-            if "NavxManifest.xml" in inner_z.namelist():
+            inner_names = inner_z.namelist()
+            if "NavxManifest.xml" in inner_names:
                 xml = inner_z.read("NavxManifest.xml").decode("utf-8", errors="replace")
-                return _parse_navx_manifest(xml)
+                info = _parse_navx_manifest(xml)
+                info["has_symbols"] = SYMBOLS in inner_names
+                return info
     except Exception:
         pass
     return None
+
+
+SYMBOLS = "SymbolReference.json"
 
 
 def read_app_info(app_path: str) -> dict | None:
     """Read app metadata from a .app file. Returns None on failure.
 
     The returned dict has: id, name, publisher, version, path, dependencies
-    (list of {id, name, publisher, version}). Versions are kept as strings;
+    (list of {id, name, publisher, version}) and has_symbols (whether the
+    package carries SymbolReference.json, which the AL compiler needs). Versions are kept as strings;
     use `version_tuple()` to compare.
     """
     try:
@@ -111,6 +118,7 @@ def read_app_info(app_path: str) -> dict | None:
                             if (d.get("AppId") or d.get("Id"))
                         ],
                     }
+                inner.setdefault("has_symbols", False)
                 inner["path"] = app_path
                 return inner
 
@@ -118,6 +126,7 @@ def read_app_info(app_path: str) -> dict | None:
             if "NavxManifest.xml" in names:
                 xml = z.read("NavxManifest.xml").decode("utf-8", errors="replace")
                 info = _parse_navx_manifest(xml)
+                info["has_symbols"] = SYMBOLS in names
                 info["path"] = app_path
                 return info
 
@@ -139,6 +148,7 @@ def read_app_info(app_path: str) -> dict | None:
                         for d in data.get("dependencies", [])
                         if (d.get("id") or d.get("appId"))
                     ],
+                    "has_symbols": SYMBOLS in names,
                     "path": app_path,
                 }
     except Exception as e:
@@ -174,12 +184,15 @@ def load_artifact_apps(artifact_dir: str) -> dict:
     """Walk an artifact tree and index every .app by its app id.
 
     When the same id appears multiple times (different paths or versions),
-    a country artifact copy beats a platform copy; among copies from the same
-    side the highest version wins. Returns dict: id -> info dict.
+    a package with symbols beats one without (the AL compiler cannot use a
+    package that has no SymbolReference.json, issue #271); then a country
+    artifact copy beats a platform copy; then the highest version wins.
+    Returns dict: id -> info dict.
     """
 
     def rank(info: dict) -> tuple:
-        return (not is_platform_copy(info["path"], artifact_dir),
+        return (info.get("has_symbols", False),
+                not is_platform_copy(info["path"], artifact_dir),
                 version_tuple(info["version"]))
 
     apps: dict = {}
