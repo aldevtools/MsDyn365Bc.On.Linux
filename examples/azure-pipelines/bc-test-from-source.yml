@@ -598,6 +598,8 @@ steps:
   - bash: |
       cd "$(Agent.BuildDirectory)/bc-linux"
       docker compose logs bc | tail -200
+      echo ""
+      bash scripts/memory-evidence.sh
     displayName: 'BC logs (on failure)'
     condition: failed()
 
