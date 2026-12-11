@@ -38,7 +38,7 @@ if docker compose $C config --services 2>/dev/null | grep -qx binfmt; then
 fi
 arm64_start_sql "$ATTEMPTS" || die "SQL would not start in $ATTEMPTS attempts; run this again."
 if [ "$FRESH" = 0 ]; then
-  arm64_restore_newest_backup || [ $? = 2 ] || warn "no backup found; BC will restore the pristine artifact .bak"
+  arm64_restore_newest_backup || [ $? = 2 ] || warn "no backup found; BC will restore the pristine artifact .bak. Is scripts/arm64-backup.sh running? Its log says whether backups succeed."
 fi
 
 echo "bc"

@@ -28,6 +28,10 @@ services:
     tmpfs:
       - /var/opt/mssql/data:size=6g,uid=10001,gid=10001
     volumes:
+      # /backups does not exist in the mssql image, so Docker creates the mount
+      # point root-owned 755 and SQL (uid 10001) cannot write to it. Compose
+      # has no option to set a named volume's owner; scripts/arm64-backup.sh
+      # chowns it as root before every backup.
       - bc-sqlbackups:/backups
 volumes:
   bc-sqlbackups:
