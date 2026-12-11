@@ -31,6 +31,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _bcapp import read_app_info  # noqa: E402
 
 
 def read_app(folder: str) -> dict:
@@ -64,13 +68,11 @@ def waves(apps: list[dict]) -> list[list[dict]]:
 
 def read_app_id(app_file: str) -> str:
     """The app id from a compiled .app (NavxManifest.xml); "" when unreadable."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from _bcapp import read_app_info  # noqa: E402
     info = read_app_info(app_file)
     return (info or {}).get("id", "")
 
 
-def dir_name(folder: str, root: str | None = None, peers: list[str] = ()) -> str:
+def dir_name(folder: str, root: str | None = None, peers: Sequence[str] = ()) -> str:
     """The name the per-dir compile gives an app (scripts/app-artifact-name.sh): the
     folder name, or the path relative to root with "/" as "-" when another dir of
     the run (peers, relative to root) has the same folder name."""
@@ -128,7 +130,7 @@ def main(argv: list[str]) -> int:
         argv, options = argv[:split], argv[split + 1:]
     else:
         options = []
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").strip().split("\n\n")[0])
     tool = ap.add_mutually_exclusive_group(required=True)
     tool.add_argument("--altool", help="native altool executable")
     tool.add_argument("--altool-dll", help="framework-dependent altool.dll, run with dotnet")
@@ -179,6 +181,7 @@ def main(argv: list[str]) -> int:
                     path = os.path.join(staging, name)
                     built[read_app_id(path)] = path
                     shutil.copy2(path, os.path.join(args.package_cache, name))
+            missing = [a["name"] for a in wave if a["id"] not in built]
             for app in wave:
                 path = built.get(app["id"])
                 if path is None:
@@ -193,6 +196,12 @@ def main(argv: list[str]) -> int:
             print(f"compile-workspace: wave {number} failed ({names}), altool exit code {rc}",
                   file=sys.stderr)
             return rc
+        if missing:
+            # altool exited 0 but wrote nothing for these apps; publish would
+            # only fail later with "missing: build/<app>.app"
+            print(f"compile-workspace: wave {number} produced no .app for: {', '.join(missing)}",
+                  file=sys.stderr)
+            return 1
     return 0
 
 

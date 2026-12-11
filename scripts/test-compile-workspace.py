@@ -41,6 +41,8 @@ for f in ws["folders"]:
     if missing or app["name"] in os.environ.get("FAKE_FAIL", ""):
         failed = True
         continue
+    if app["name"] in os.environ.get("FAKE_NO_OUTPUT", ""):
+        continue
     import zipfile
     with zipfile.ZipFile(os.path.join(opt["--outfolder"], app["name"] + ".app"), "w") as z:
         z.writestr("NavxManifest.xml",
@@ -145,6 +147,13 @@ class CompileWorkspaceTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(len(self.altool_calls()), 2)
         self.assertIn("Sales", r.stdout + r.stderr)
+
+    def test_wave_that_exits_0_without_an_app_fails_and_names_it(self):
+        r = self.run_script(self.core, self.sales, self.test, env={"FAKE_NO_OUTPUT": "Sales"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("produced no .app for: Sales", r.stderr)
+        self.assertNotIn("Sales Test", r.stderr)
+        self.assertEqual(len(self.altool_calls()), 2)
 
     def test_name_from_dir_names_each_app_after_its_dir(self):
         r = self.run_script(self.core, self.sales, flags=("--name-from-dir",))
