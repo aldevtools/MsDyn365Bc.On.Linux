@@ -1175,9 +1175,15 @@ internal class StartupHook
                 var topoProp = envType.GetProperty("Topology", BindingFlags.Public | BindingFlags.Static);
                 if (topoProp != null)
                 {
-                    _originalTopology = topoProp.GetValue(null);
-                    topoProp.SetValue(null, linuxTopology);
-                    Console.WriteLine("[StartupHook] Replaced Topology with Linux proxy (ACL bypass)");
+                    // Leave an existing proxy alone: storing it as the original would make
+                    // every delegated call recurse into itself until the stack overflows.
+                    var current = topoProp.GetValue(null);
+                    if (current is not LinuxTopologyProxy)
+                    {
+                        _originalTopology = current;
+                        topoProp.SetValue(null, linuxTopology);
+                        Console.WriteLine("[StartupHook] Replaced Topology with Linux proxy (ACL bypass)");
+                    }
                 }
             }
 
@@ -3027,7 +3033,11 @@ internal class StartupHook
                 var topoProp = envType.GetProperty("Topology", BindingFlags.Public | BindingFlags.Static);
                 if (topoProp == null) break;
 
-                _originalTopology = topoProp.GetValue(null);
+                var current = topoProp.GetValue(null);
+                // Already the proxy: wrapping it again would make it its own original, and every
+                // delegated call would recurse until the stack overflows.
+                if (current is LinuxTopologyProxy) break;
+                _originalTopology = current;
 
                 var createProxy = typeof(DispatchProxy)
                     .GetMethod("Create", 2, Type.EmptyTypes)!
