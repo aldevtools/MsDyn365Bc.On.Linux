@@ -139,9 +139,11 @@ services:
       # StrMenuHandler runs (StartupHook Patch #43). Off matches a Windows sandbox container,
       # which shows the prompt (issue #268).
       BC_AUTO_ALLOW_HTTP: ${BC_AUTO_ALLOW_HTTP:-}
-      # Locale of the test session the TestRunner opens (Windows LCID, 1031 = de-DE). Unset = 1033
-      # (en-US). The service tier takes Format/Evaluate culture from it (issue #282).
-      BC_SESSION_LCID: ${BC_SESSION_LCID:-}
+      # Culture name (for example de-DE) of the test session the websocket TestRunner opens. Unset =
+      # en-US. The service tier takes the Format/Evaluate culture from it (issue #282). The altool path
+      # takes it from DefaultLanguage in BC_SERVER_SETTINGS, which the reusable workflows set from the
+      # same input.
+      BC_SESSION_LOCALE: ${BC_SESSION_LOCALE:-}
       # Opt-in only (default unset = OFF). Forces TestPageClient.dll's communication
       # channels back to synchronous (CommunicationBroker Async=true -> false), which is
       # what this image did unconditionally until issue #78: it made an empty linked

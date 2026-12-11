@@ -169,13 +169,14 @@ on:
         default: false
       session_locale:
         description: >-
-          Locale of the test session, as a Windows LCID, for example 1031 for
-          de-DE. Passed on as BC_SESSION_LCID; the websocket test runner opens
-          its session with it as LCID, DefaultLCID and LocalId. The session
-          locale decides how Format and Evaluate read and write numbers and
-          dates. The DefaultLanguage in server_settings sets only the language
-          (GlobalLanguage), not the format locale (issue #282). Blank (default)
-          keeps 1033 (en-US).
+          Culture of the test session, as a name such as de-DE. It decides how
+          Format and Evaluate read and write numbers and dates, and the
+          session language. The websocket test runner (BC_SESSION_LOCALE) opens
+          its session with the culture's LCID, DefaultLCID and LocalId. The
+          altool path takes the session culture from the service tier's
+          DefaultLanguage, so this input also puts DefaultLanguage=<value> first
+          in server_settings; a DefaultLanguage in server_settings itself
+          wins. Blank (default) keeps en-US (issue #282).
         required: false
         type: string
         default: ""
@@ -309,9 +310,11 @@ jobs:
       # Job-level: the entrypoint, the publish step and run-tests.sh all read it.
       BC_PUBLISH_TIMEOUT: ${{ inputs.publish_timeout }}
       # Read by the entrypoint before NST starts (issue #218).
-      BC_SERVER_SETTINGS: ${{ inputs.server_settings }}
-      # Read by the TestRunner: LCID of the test session (issue #282). Blank keeps 1033.
-      BC_SESSION_LCID: ${{ inputs.session_locale }}
+      # session_locale puts DefaultLanguage first, so the altool path (which takes its culture from the
+      # service tier) and a caller's own DefaultLanguage in server_settings (later wins) both work (issue #282).
+      BC_SERVER_SETTINGS: ${{ inputs.session_locale && format('DefaultLanguage={0};{1}', inputs.session_locale, inputs.server_settings) || inputs.server_settings }}
+      # Read by the websocket TestRunner: culture of the test session (issue #282). Blank keeps en-US.
+      BC_SESSION_LOCALE: ${{ inputs.session_locale }}
       # Read by the startup hook: 1 applies Patch #43 (issue #268). Blank keeps the prompt.
       BC_AUTO_ALLOW_HTTP: ${{ inputs.auto_allow_http && '1' || '' }}
       BC_VERSION: ${{ inputs.bc_version }}

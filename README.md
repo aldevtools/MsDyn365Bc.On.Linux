@@ -384,7 +384,7 @@ BC_DEV_PORT=17049 docker compose up -d
 | `BC_DL_STREAMS`   | `16`             | Parallel byte-range streams per artifact zip (32 total across the two).       |
 | `BC_DL_BIG_SHARE` | `70`             | Percent of the stream budget given to the larger zip so it lands first and its extraction overlaps the other download. `50` restores an even split. |
 | `BC_AUTO_ALLOW_HTTP` | unset | `1` answers BC's outbound HttpClient approval prompt with Allow Once, so no `StrMenuHandler` runs. Unset (default) keeps the prompt, as on a Windows sandbox container. Reusable-workflow input: `auto_allow_http`. Before issue #268 the image always answered it. |
-| `BC_SESSION_LCID` | unset | Windows LCID of the test session the websocket TestRunner opens, for example `1031` for de-DE. It sets `LCID`, `DefaultLCID` and `LocalId`, so `Format` and `Evaluate` use that culture. `DefaultLanguage` in `server_settings` changes only the language. Unset (default) keeps 1033 (en-US). Reusable-workflow input: `session_locale`. |
+| `BC_SESSION_LOCALE` | unset | Culture name of the test session the websocket TestRunner opens, for example `de-DE`. It sets `LCID`, `DefaultLCID` and `LocalId` to the culture's Windows LCID (1031), so `Format` and `Evaluate` use that culture. The altool path takes its culture from `DefaultLanguage` in `BC_SERVER_SETTINGS`; set both when you run `docker compose` yourself. Unset (default) keeps en-US. Reusable-workflow input `session_locale` sets both. |
 | `BC_CODEUNIT_IDS_MAX_CHARS` | `1000` | Characters of codeunit ids `run-tests.sh` sends per suite-setup request. BC's `CodeunitIds` field is `Text[2048]`; the default leaves room for the test suite to grow. |
 
 **SQL Server image:** the `sql` service defaults to
