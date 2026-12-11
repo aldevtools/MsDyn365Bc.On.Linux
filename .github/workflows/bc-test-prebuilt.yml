@@ -662,7 +662,10 @@ jobs:
       - name: BC logs (on failure)
         if: failure()
         working-directory: bc-linux
-        run: docker compose logs bc | tail -200
+        run: |
+          docker compose logs bc | tail -200
+          echo ""
+          bash scripts/memory-evidence.sh
 
       # Last step in the job, and after the log dump above — the containers
       # have to still be ours while that runs. `if: always()` so a failed test

@@ -75,8 +75,12 @@ bc_publish_app() {
         "${dev_url}/apps?SchemaUpdateMode=forcesync" 2>/dev/null) || curl_exit=$?
     elapsed=$(( $(date +%s) - started ))
     # Logged for every publish, so the margin to the limit shows in the log
-    # before it is used up.
-    echo "  publish $(basename "$app"): HTTP $code after ${elapsed}s (limit ${max_time}s)" >&2
+    # before it is used up. The curl exit code is part of the line because the
+    # HTTP code alone cannot tell the failures apart: curl reports the last
+    # status it saw, so "HTTP 100" is both a timeout (curl exit 28) and a
+    # connection the tier closed, for example because the NST was killed
+    # (curl exit 52 or 56) (issue #274).
+    echo "  publish $(basename "$app"): HTTP $code, curl exit $curl_exit after ${elapsed}s (limit ${max_time}s)" >&2
 
     if [ "$code" = "200" ]; then
         rm -f "$body"
@@ -102,6 +106,16 @@ bc_publish_app() {
         && ! grep -qiE "publishing failed|could not install the extension|original extensions have been restored" "$body"; then
         rm -f "$body"
         return 0
+    fi
+
+    if [ "$curl_exit" = "52" ] || [ "$curl_exit" = "56" ]; then
+        echo ""
+        echo "ERROR: the dev endpoint closed the connection during the publish of $(basename "$app")"
+        echo "       (curl exit $curl_exit). The NST most likely stopped. Look for"
+        echo "       'NST exited (rc=...)' in the container log; rc=137 means it was killed."
+        echo ""
+        rm -f "$body"
+        return 1
     fi
 
     echo ""

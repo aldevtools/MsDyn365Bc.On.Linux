@@ -1736,6 +1736,8 @@ jobs:
           echo "=== last 500 lines of bc-1 ==="
           tail -500 "../bc-logs/bc-${{ inputs.bc_version }}.log"
           echo ""
+          bash scripts/memory-evidence.sh
+          echo ""
           echo "Full container log uploaded as artifact bc-container-log-${{ inputs.bc_version }}${{ inputs.artifact_name_suffix != '' && format('-{0}', inputs.artifact_name_suffix) || '' }} ($(wc -l < "../bc-logs/bc-${{ inputs.bc_version }}.log") lines)."
 
       - name: Upload full BC container log (on failure)
