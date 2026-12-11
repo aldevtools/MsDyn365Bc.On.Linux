@@ -30,8 +30,23 @@ services:
     volumes:
       # /backups does not exist in the mssql image, so Docker creates the mount
       # point root-owned 755 and SQL (uid 10001) cannot write to it. Compose
-      # has no option to set a named volume's owner; scripts/arm64-backup.sh
-      # chowns it as root before every backup.
+      # has no option to set a named volume's owner; backups-owner below fixes it.
       - bc-sqlbackups:/backups
+
+  # Makes the backup volume writable for SQL (uid 10001) and removes torn .tmp
+  # files. scripts/arm64-backup.sh runs it before every backup, because the
+  # volume outlives the sql container and a new one (after `down -v`) starts
+  # root-owned again. Alpine runs natively on an arm64 host. A `docker exec -u 0`
+  # chown inside the emulated sql container did not work under FEX on GitHub's
+  # arm64 runner.
+  # The profile keeps `docker compose up` from starting it; `run` still works.
+  backups-owner:
+    image: alpine:3.25
+    profiles: ["arm64-tools"]
+    network_mode: none
+    user: "0:0"
+    volumes:
+      - bc-sqlbackups:/backups
+    entrypoint: ["/bin/sh", "-c", "chown 10001:10001 /backups && rm -f /backups/*.tmp"]
 volumes:
   bc-sqlbackups:

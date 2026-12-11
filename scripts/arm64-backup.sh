@@ -46,12 +46,13 @@ while true; do
   # COPY_ONLY so these never disturb a real backup chain; CHECKSUM so a backup
   # taken from an emulated instance is at least self-verifying.
   #
-  # The chown runs as root. The volume is mounted at /backups, which does not
-  # exist in the mssql image, so Docker creates it root-owned 755; SQL runs as
-  # uid 10001 and cannot write there until this has run. It is repeated every
-  # round, not once, because the volume outlives the sql container and a new
-  # volume (after `down -v`) starts root-owned again.
-  docker compose $C exec -T -u 0 sql sh -c "chown 10001:10001 /backups && rm -f /backups/*.tmp" >/dev/null 2>&1
+  # backups-owner (docker-compose.arm64-disk.yml) also makes the volume
+  # writable for SQL: Docker creates it root-owned and SQL runs as uid 10001.
+  if ! ERR=$(docker compose $C run --rm --no-deps -T backups-owner 2>&1); then
+    echo "[backup] $(date -Is) FAILED preparing /backups: $(printf '%s' "$ERR" | tr '\n' ' ' | cut -c1-300)"
+    [ "$ONCE" = 1 ] && exit 1
+    sleep "$INTERVAL"; continue
+  fi
   if ERR=$(arm64_sql -Q "BACKUP DATABASE [$ARM64_DB] TO DISK='$F.tmp' WITH COPY_ONLY, INIT, CHECKSUM, COMPRESSION" 2>&1) \
      && ERR=$(docker compose $C exec -T sql mv "$F.tmp" "$F" 2>&1); then
     echo "[backup] $(date -Is) ok -> $F"
