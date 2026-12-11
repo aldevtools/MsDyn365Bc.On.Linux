@@ -179,7 +179,11 @@ and gets **persisted and re-resolved** on each login:
    `NavSession.GetPersonalization`, which re-resolves the stored id on every
    sign-in, to return the same fixed-offset custom zone. Patch #24 cannot cover
    it: the `UserSettings` setter is inlined there. It runs whatever
-   `BC_WINDOWS_TEXT` says: it is a serialization fix, not Windows text.
+   `BC_WINDOWS_TEXT` says: it is a serialization fix, not Windows text. It
+   applies to every session, not only web client sessions: test runner, OData
+   and API sessions load the user's personalization the same way, so a zone with
+   DST stored in `[User Personalization]` always loads with a fixed offset. If BC
+   moves the call, the patch fails the boot.
 4. **Entrypoint** normalizes the demo DB's `[User Personalization].[Time Zone]`
    to `UTC` *before* NST starts (so its data cache is clean from boot — a SQL
    `UPDATE` after NST is running is masked by the cache).

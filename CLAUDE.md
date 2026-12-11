@@ -1111,8 +1111,14 @@ user zone. **Keeping the id needs a third piece:** on the next sign-in
 `UserSettings.set_TimeZoneInfo`, which the JIT inlines there, so Patch #24's
 hook never runs and `OpenConnection` dies deserializing it. The `tzlookup`
 patch rewrites that call to `BcLinuxTimeZoneLookup` (in `BcLinuxTimeZones.cs`),
-which returns the same id as a fixed-offset custom zone. `tzlookup` runs even with
-`BC_WINDOWS_TEXT=0`; in that mode the "Time Zone" table is the ICU list, so W6b
+which returns the same id as a fixed-offset custom zone. It is the only
+`TryFindSystemTimeZoneById` call in Nav.Ncl.dll and Nav.Types.dll (BC 28, 29), and
+the patch fails the boot when it is missing. **It applies to every session, not
+only web client sessions:** a websocket, hub or OData session also loads its
+user's personalization there, so a DST zone stored in `[User Personalization]`
+always loads with the fixed offset in effect at sign-in, and AL date math in that
+session ignores DST. The entrypoint's `UTC` normalization keeps the default user
+out of it. `tzlookup` runs even with `BC_WINDOWS_TEXT=0`; in that mode the "Time Zone" table is the ICU list, so W6b
 matches over `GetSystemTimeZones()` and keeps the ICU id. Patch #24 caches its
 substitute by id **and** current offset: keyed by id alone, a zone first resolved
 in winter kept its winter offset for every session after the spring transition.
