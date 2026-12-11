@@ -209,7 +209,8 @@ on:
           your own SQL image: a backup of a BC database of exactly this
           bc_version. BC restores it instead of the artifact's database and
           keeps every app in it (no clearing, no test framework republish), so
-          its apps need no publish. Private images need registry_username and
+          its apps need no publish. The boot publishes only the Test Runner
+          Extension, whose install creates the tenant encryption key. Private images need registry_username and
           the registry_password secret. Empty (default) = the artifact's
           database.
         required: false
@@ -888,7 +889,6 @@ jobs:
           {
             echo "BC_DATABASE_BAK=$DATABASE_BAK"
             echo "BC_CLEAR_ALL_APPS=none"
-            echo "BC_SKIP_APP_PUBLISH=true"
           } >> "$GITHUB_ENV"
 
       - name: Resolve apps to keep in BC database
@@ -897,6 +897,7 @@ jobs:
           APP_DIRS: ${{ inputs.app_dirs }}
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
           EXTRA_APPS: ${{ inputs.extra_apps }}
+          BACKUP_DATABASE: ${{ inputs.backup_database }}
         run: |
           bash bc-linux/scripts/workflow-summary.sh begin RESOLVE "Resolve apps to keep"
           # Walk the consumer's app.json files (production + test) AND
@@ -926,6 +927,11 @@ jobs:
               ARGS+=(--extra-app-name "$name")
             fi
           done <<< "$EXTRA_APPS"
+          # The backup step removes the Test Runner Extension through the
+          # automation API, which needs _Exclude_APIV2_ installed.
+          if [ "$BACKUP_DATABASE" = "true" ]; then
+            ARGS+=(--extra-app-name "_Exclude_APIV2_")
+          fi
           KEEP_IDS=$(python3 bc-linux/scripts/resolve-keep-app-ids.py \
             "${ARGS[@]}" \
             --artifact-dir "$BC_ARTIFACTS_DIR")
@@ -1667,25 +1673,36 @@ jobs:
         env:
           AUTH: "BCRUNNER:Admin123!"
         run: |
+          set -euo pipefail
           mkdir -p ../database
           # The Test Runner Extension must not ride along in the backup: an
-          # older backup would keep an older extension, and its API — not the
-          # image's — would answer run-tests.sh. Uninstall and unpublish it
-          # with BC's own dev endpoint; every restore then publishes the
-          # image's current extension again (run-tests.sh publishes it when
-          # its API is missing, and its install codeunit owns the encryption
-          # key again). Nothing publishes against the extension, so nothing
-          # blocks the unpublish. HTTP 404 = not published, nothing to do.
+          # older backup would keep an older extension, and a restore would
+          # not install it, so its install codeunit would not create the
+          # tenant encryption key. Uninstall and unpublish it with BC's
+          # automation API (the dev endpoint has no DELETE); every restore
+          # then publishes the image's current extension at boot. The
+          # company segment in the URL is what lets the API run without
+          # ServicesDefaultCompany. Nothing depends on the extension, so
+          # nothing blocks the unpublish.
           APP_ID=$(docker compose exec -T bc python3 -c 'import zipfile,re; m=zipfile.ZipFile("/bc/testrunner/TestRunner.app").read("NavxManifest.xml").decode("utf-8-sig"); print(re.search("Id=\"([^\"]+)\"", m).group(1))')
           [ -n "$APP_ID" ] || { echo "::error::could not read the Test Runner Extension app id from /bc/testrunner/TestRunner.app"; exit 1; }
-          DEV="http://localhost:${BC_DEV_PORT}/BC/dev"
-          HTTP=$(curl -s -o /dev/null -w "%{http_code}" -u "$AUTH" \
-            -X DELETE "${DEV}/apps/${APP_ID}?SchemaUpdateMode=synchronize")
-          if [ "$HTTP" != "200" ] && [ "$HTTP" != "204" ] && [ "$HTTP" != "404" ]; then
-            echo "::error::dev endpoint returned HTTP $HTTP removing the Test Runner Extension (app $APP_ID) before the backup"
-            exit 1
+          API="http://localhost:${BC_API_PORT:-7052}/BC/api/microsoft/automation/v2.0"
+          COMPANY_ID=$(curl -sf -u "$AUTH" "$API/companies" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"][0]["id"])') \
+            || { echo "::error::the automation API did not list a company (is _Exclude_APIV2_ installed?)"; exit 1; }
+          EXT="$API/companies($COMPANY_ID)/extensions"
+          # The entity key is the package id, not the app id.
+          PACKAGE_ID=$(curl -sf -u "$AUTH" "$EXT?\$filter=id%20eq%20$APP_ID" \
+            | python3 -c 'import json,sys; v=json.load(sys.stdin)["value"]; print(v[0]["packageId"] if v else "")')
+          if [ -n "$PACKAGE_ID" ]; then
+            for action in uninstall unpublish; do
+              curl -sf -u "$AUTH" -X POST -H "Content-Type: application/json" -d '{}' \
+                "$EXT($PACKAGE_ID)/Microsoft.NAV.$action" >/dev/null \
+                || { echo "::error::automation API $action of the Test Runner Extension ($APP_ID) failed"; exit 1; }
+            done
           fi
-          echo "Test Runner Extension ($APP_ID) removed from the database (HTTP $HTTP)"
+          LEFT=$(curl -sf -u "$AUTH" "$EXT?\$filter=id%20eq%20$APP_ID" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["value"]))')
+          [ "$LEFT" = "0" ] || { echo "::error::the Test Runner Extension ($APP_ID) is still published"; exit 1; }
+          echo "Test Runner Extension ($APP_ID) is not in the database"
           docker compose exec -T -e DB="${BC_DATABASE:-CRONUS}" sql bash -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -C -No -b -Q "BACKUP DATABASE [$DB] TO DISK=N'"'"'/var/opt/mssql/data/database.bak'"'"' WITH COPY_ONLY, COMPRESSION, INIT"'
           # tmpfs: docker cp cannot read it, stream the file instead
           docker compose exec -T sql cat /var/opt/mssql/data/database.bak > ../database/database.bak
