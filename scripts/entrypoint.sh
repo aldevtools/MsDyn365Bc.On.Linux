@@ -623,6 +623,19 @@ if [ -f /bc/tools/patcher/PatchNclTestPage.dll ]; then
         exit 1
     fi
     log_step "Patched Nav.Ncl.dll (Language Selection and Windows Language rows carry the Windows values)"
+    # A stored DST time zone loaded by NavSession.GetPersonalization, on every sign-in of every
+    # session, is serialized through an inlined setter Patch #24 cannot hook and fails to
+    # deserialize on the next sign-in. TryFindSystemTimeZoneById there returns a fixed-offset zone
+    # with the same id instead. A Linux serialization fix, not Windows text, so it runs whatever
+    # BC_WINDOWS_TEXT says. Same failure rule as above: a BC update that moves the call must stop
+    # the boot, not bring the second-sign-in crash back with a clean log.
+    TZ_PATCH_OUT=$($PATCHER tzlookup "$SERVICE_DIR/Microsoft.Dynamics.Nav.Ncl.dll" 2>&1) && TZ_PATCH_RC=0 || TZ_PATCH_RC=$?
+    echo "$TZ_PATCH_OUT" | tail -2
+    if [ "$TZ_PATCH_RC" != "0" ]; then
+        log_step "ERROR: time zone lookup patch for Nav.Ncl.dll failed (exit $TZ_PATCH_RC)"
+        exit 1
+    fi
+    log_step "Patched Nav.Ncl.dll (stored time zones with DST rules load as fixed-offset zones)"
     # Text behaviour a Windows tier has and Linux does not (issue #113). Both are constants
     # inside CoreLib's precompiled code, so no runtime hook can reach them; BC's own call
     # sites are rewritten in the IL instead.
