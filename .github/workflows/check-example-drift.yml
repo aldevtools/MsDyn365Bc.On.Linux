@@ -69,6 +69,8 @@ jobs:
         run: bash scripts/test-ci-lock-slots.sh
       - name: The test report reads every failure
         run: python3 scripts/test-junit-report.py
+      - name: Workspace compile builds every wave before the next
+        run: python3 scripts/test-compile-workspace.py
 
       - name: Codeunit id batching is total
         run: python3 scripts/chunk-codeunit-ids.py --self-test

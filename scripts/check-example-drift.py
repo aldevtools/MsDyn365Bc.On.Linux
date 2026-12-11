@@ -70,6 +70,9 @@ EXEMPT = {
     "scripts/junit-report.py":
         "writes the GitHub job summary and annotations; the examples upload "
         "the JUnit files for the consumer's own reporter",
+    "scripts/compile-workspace.py":
+        "only used with the opt-in workspace_compile input; the examples "
+        "show the default per-dir compile",
     "scripts/run-tests-altool.py":
         "the altool runner is opt-in and BC 28+ only; the examples "
         "deliberately show the websocket runner, which works everywhere",
