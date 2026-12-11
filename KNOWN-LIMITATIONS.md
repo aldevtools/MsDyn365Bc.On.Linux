@@ -144,9 +144,28 @@ the container sat unhealthy with nothing on 7045, 7047, 7048, 7049 or 7085. **Pa
 `ManagementApiServicesEnabled` off. Reported and verified on BC 30.0.55227.0 by
 @ernestasjuska: healthy in 91 seconds, Role Center reached.
 
-**Still broken on BC 30:** the test framework apps (`Library Assert`, `Test Runner` and
-the rest) fail to publish with HTTP 422, so metadata they define is missing. The cause
-has not been determined. BC 30 is therefore a boot-only target for now.
+**The HTTP 422s for the test framework apps on BC 30 are not a failure (issue #272).**
+The boot log used to show `Test Runner`, `Library Assert`, `Any`, `Library Variable
+Storage` and `Business Foundation Test Libraries` returning HTTP 422, and this section
+said BC 30 was therefore boot-only. The response body is:
+
+```
+The extension could not be deployed because it is already deployed as a global
+application or a per tenant application. The extension that is already deployed is
+Library Assert by Microsoft 30.0.59695.0 published as Global application.
+```
+
+BC 27 to 29 ship these apps in the sandbox database as published but not installed, so
+the entrypoint deletes them and publishes them again (HTTP 200). BC 30's database ships
+them already installed for the tenant (only `Permissions Mock` is still uninstalled).
+The entrypoint keeps installed apps since issue #229, so the publish finds the app
+there and BC answers 422. `boot_publish_check` already counted that answer as success;
+only the log line was a bare "HTTP 422". It now says "already deployed — skip".
+
+Verified on `sandbox/30.0.59695.0` (w1) and `30.0.58029.0`: a test codeunit using
+`Library Assert` passes through `run-tests.sh` (websocket runner, with the Test Runner
+Extension), and the CI preview leg runs `extensions/smoke-test` codeunits 70000 and
+70001 on the hub. BC 30 can run tests.
 
 ## Failure triage: bcapps-gate run 2026-08-06 (BC 28.1, hub runner, TC=0 legs)
 

@@ -2106,8 +2106,19 @@ PYEOF
                     -u "$BC_SERVER_USERNAME:$BC_SERVER_PASSWORD" -X POST \
                     -F "file=@$APP_PATH;type=application/octet-stream" \
                     "$DEV_URL/apps?SchemaUpdateMode=synchronize" 2>/dev/null)
-                echo "[entrypoint]   $NAME: HTTP $HTTP"
-                boot_publish_check "$NAME" "$HTTP" /tmp/toolkit-publish.out || true
+                # BC 30's sandbox database ships most of these apps already installed
+                # for the tenant, so the wipe above leaves them alone and the dev
+                # endpoint answers 422 "already deployed". That is not a failure
+                # (issue #272); say so instead of printing a bare 422.
+                if boot_publish_check "$NAME" "$HTTP" /tmp/toolkit-publish.out; then
+                    if [ "$HTTP" = "422" ]; then
+                        echo "[entrypoint]   $NAME: HTTP $HTTP (already deployed — skip)"
+                    else
+                        echo "[entrypoint]   $NAME: HTTP $HTTP"
+                    fi
+                else
+                    echo "[entrypoint]   $NAME: HTTP $HTTP — FAILED (response above)"
+                fi
                 rm -f /tmp/toolkit-publish.out
             done <<< "$TF_INSTALL_ORDER"
         fi
