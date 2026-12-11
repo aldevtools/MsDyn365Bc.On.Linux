@@ -167,6 +167,18 @@ on:
         required: false
         type: boolean
         default: false
+      session_locale:
+        description: >-
+          Locale of the test session, as a Windows LCID, for example 1031 for
+          de-DE. Passed on as BC_SESSION_LCID; the websocket test runner opens
+          its session with it as LCID, DefaultLCID and LocalId. The session
+          locale decides how Format and Evaluate read and write numbers and
+          dates. The DefaultLanguage in server_settings sets only the language
+          (GlobalLanguage), not the format locale (issue #282). Blank (default)
+          keeps 1033 (en-US).
+        required: false
+        type: string
+        default: ""
       server_settings:
         description: >-
           Service-tier settings to write into CustomSettings.config before BC
@@ -298,6 +310,8 @@ jobs:
       BC_PUBLISH_TIMEOUT: ${{ inputs.publish_timeout }}
       # Read by the entrypoint before NST starts (issue #218).
       BC_SERVER_SETTINGS: ${{ inputs.server_settings }}
+      # Read by the TestRunner: LCID of the test session (issue #282). Blank keeps 1033.
+      BC_SESSION_LCID: ${{ inputs.session_locale }}
       # Read by the startup hook: 1 applies Patch #43 (issue #268). Blank keeps the prompt.
       BC_AUTO_ALLOW_HTTP: ${{ inputs.auto_allow_http && '1' || '' }}
       BC_VERSION: ${{ inputs.bc_version }}

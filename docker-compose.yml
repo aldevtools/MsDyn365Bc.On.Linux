@@ -139,6 +139,9 @@ services:
       # StrMenuHandler runs (StartupHook Patch #43). Off matches a Windows sandbox container,
       # which shows the prompt (issue #268).
       BC_AUTO_ALLOW_HTTP: ${BC_AUTO_ALLOW_HTTP:-}
+      # Locale of the test session the TestRunner opens (Windows LCID, 1031 = de-DE). Unset = 1033
+      # (en-US). The service tier takes Format/Evaluate culture from it (issue #282).
+      BC_SESSION_LCID: ${BC_SESSION_LCID:-}
       # Opt-in only (default unset = OFF). Forces TestPageClient.dll's communication
       # channels back to synchronous (CommunicationBroker Async=true -> false), which is
       # what this image did unconditionally until issue #78: it made an empty linked

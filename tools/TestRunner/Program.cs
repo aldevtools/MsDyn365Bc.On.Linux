@@ -47,6 +47,10 @@ var authProbe = false; // authenticate through OpenConnection only; never open a
 var renewClientContextBetweenTests = false;
 var selfTestExitCode = false; // run ComputeExitCode's own assertions; no BC connection needed
 const int AuthenticationRejectedExitCode = 2;
+// Locale of the test session: BC_SESSION_LCID (Windows LCID, for example 1031 for de-DE). The service tier
+// takes Format/Evaluate culture from the client's LCID, not from DefaultLanguage in server_settings (issue #282).
+// Unset or blank keeps 1033 (en-US), the value this runner always used.
+var sessionLcid = ParseSessionLcid(Environment.GetEnvironmentVariable("BC_SESSION_LCID"));
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -607,7 +611,7 @@ async Task<(JsonRpc, ClientWebSocket, CancellationTokenSource)> ConnectOnce(
         // The result is the session's UserSettings; its TenantId and ServerExternalSessionId
         // are what the client-services HTTP endpoints identify the session by.
         var userSettings = await rpc.InvokeWithCancellationAsync<JToken>("OpenConnection",
-            new object[] { new { LCID = 1033, DefaultLCID = 1033, TimeZoneId = "UTC", ClientConnectionType = 115, Credentials = new { UserName = user, Password = clientServicesPassword } } }, ct);
+            new object[] { new { LCID = sessionLcid, LocalId = sessionLcid == 1033 ? 0 : sessionLcid, DefaultLCID = sessionLcid, TimeZoneId = "UTC", ClientConnectionType = 115, Credentials = new { UserName = user, Password = clientServicesPassword } } }, ct);
         callbacks.TenantId = userSettings?["TenantId"]?.ToString();
         callbacks.ServerExternalSessionId = userSettings?["ServerExternalSessionId"]?.ToString();
         Log("Connected.");
@@ -620,6 +624,17 @@ async Task<(JsonRpc, ClientWebSocket, CancellationTokenSource)> ConnectOnce(
         sessionEndedCts.Dispose();
         throw;
     }
+}
+
+static int ParseSessionLcid(string? value)
+{
+    value = value?.Trim();
+    if (string.IsNullOrEmpty(value)) return 1033;
+    if (int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var lcid) && lcid > 0 && lcid <= 0xFFFF)
+        return lcid;
+    Console.Error.WriteLine($"FATAL: BC_SESSION_LCID '{value}' is not a Windows LCID (a number such as 1031)");
+    Environment.Exit(1);
+    return 1033;
 }
 
 static bool IsAuthenticationRejection(Exception ex) =>
