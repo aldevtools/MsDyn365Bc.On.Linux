@@ -1,0 +1,52 @@
+# SQL storage layout for the emulated arm64 stack.
+#
+# MEASURED THE HARD WAY, both directions:
+#
+#  * The stock 4 GB tmpfs is too small once apps are published (packages and R2R
+#    DLLs are blobs in BC's tables), and a SQL write failure on a full
+#    filesystem is indistinguishable from the emulation aborts.
+#  * But moving /var/opt/mssql/data to a PERSISTENT volume was worse. It makes
+#    every restart depend on crash recovery of the existing files, and under
+#    emulation that either hangs (container up 1h, sqlservr at 2% CPU, errorlog
+#    frozen, no new dump) or crash-loops on startup (10 restarts, exit 248).
+#    tmpfs wins precisely because it throws the files away: SQL always starts
+#    clean, with no recovery to perform.
+#
+# So: keep the data dir on tmpfs, just bigger, and put BACKUPS on a persistent
+# volume instead. scripts/arm64-backup.sh writes there on a timer and
+# scripts/arm64-recover.sh restores the newest one into the fresh tmpfs — which
+# preserves developers' work without reintroducing crash recovery.
+#
+# size=6g is a cap, not a reservation: tmpfs consumes only what is written
+# (~1.2 GB for a restored CRONUS, growing with published apps). It is NOT free
+# space, though: tmpfs pages are charged to the sql container's memory cgroup, so
+# the cap has to fit inside sql's mem_limit together with SQL's own memory
+# (MSSQL_MEMORY_LIMIT_MB). With a larger cap, a growing database gets SQL
+# OOM-killed (exit 137) instead of a "disk full" error SQL can report.
+services:
+  sql:
+    tmpfs:
+      - /var/opt/mssql/data:size=6g,uid=10001,gid=10001
+    volumes:
+      # /backups does not exist in the mssql image, so Docker creates the mount
+      # point root-owned 755 and SQL (uid 10001) cannot write to it. Compose
+      # has no option to set a named volume's owner; backups-owner below fixes it.
+      - bc-sqlbackups:/backups
+
+  # Makes the backup volume writable for SQL (uid 10001) and removes torn .tmp
+  # files. scripts/arm64-backup.sh runs it before every backup, because the
+  # volume outlives the sql container and a new one (after `down -v`) starts
+  # root-owned again. Alpine runs natively on an arm64 host. A `docker exec -u 0`
+  # chown inside the emulated sql container did not work under FEX on GitHub's
+  # arm64 runner.
+  # The profile keeps `docker compose up` from starting it; `run` still works.
+  backups-owner:
+    image: alpine:3.25
+    profiles: ["arm64-tools"]
+    network_mode: none
+    user: "0:0"
+    volumes:
+      - bc-sqlbackups:/backups
+    entrypoint: ["/bin/sh", "-c", "chown 10001:10001 /backups && rm -f /backups/*.tmp"]
+volumes:
+  bc-sqlbackups:

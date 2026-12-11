@@ -1,0 +1,109 @@
+# Runs the emulated arm64 stack's SQL half on a real arm64 runner: SQL Server
+# under FEX, one backup, a recreated (empty) SQL, and a restore of that backup.
+# This is the path scripts/arm64-recover.sh depends on.
+#
+# Two jobs, one per way FEX gets into the containers:
+#   linux - scripts/setup-arm64-host.sh installs FEX on the host and
+#           docker-compose.arm64.yml mounts it in (the arm64 Linux path).
+#   graft - src/Dockerfile.fex-graft bakes FEX into the mssql image and the
+#           binfmt service from docker-compose.arm64-windows.yml registers it
+#           (the Windows on ARM path, minus Docker Desktop and WSL2).
+#
+# BC itself is not booted: the runner has 4 CPUs and 16 GB, under the limits
+# the overlays set for BC. Nothing here touches the x86-64 workflows; it only
+# runs for changes to the arm64 files, or by hand.
+name: arm64 smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - docker-compose.arm64*.yml
+      - scripts/_arm64-compose.sh
+      - scripts/arm64-*.sh
+      - scripts/setup-arm64-host.sh
+      - src/Dockerfile.fex-graft
+      - .github/workflows/arm64-smoke.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arm64-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [linux, graft]
+    env:
+      COMPOSE_PROJECT_NAME: arm64-smoke
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host facts
+        run: |
+          uname -a; nproc; free -g; getconf PAGESIZE
+          grep -m1 '^Features' /proc/cpuinfo
+          ls /proc/sys/fs/binfmt_misc/ || true
+
+      - name: Install FEX on the host (linux)
+        if: matrix.mode == 'linux'
+        run: bash scripts/setup-arm64-host.sh --yes
+
+      - name: Build the FEX-grafted mssql image (graft)
+        if: matrix.mode == 'graft'
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 -f src/Dockerfile.fex-graft \
+            --build-arg BASE_IMAGE=ghcr.io/aldevtools/msdyn365bc.on.linux/mssql:2022-zstd \
+            -t local/mssql-fex:2022 --load src/
+          echo "BC_SQL_IMAGE=local/mssql-fex:2022" >> "$GITHUB_ENV"
+          echo "BC_COMPOSE_FILES=-f docker-compose.yml -f docker-compose.arm64-windows.yml -f docker-compose.arm64-disk.yml -f docker-compose.arm64-goal.yml" >> "$GITHUB_ENV"
+
+      - name: Register FEX through the binfmt service (graft)
+        if: matrix.mode == 'graft'
+        run: |
+          set -euo pipefail
+          docker compose $BC_COMPOSE_FILES up binfmt
+          head -3 /proc/sys/fs/binfmt_misc/FEX-x86_64
+
+      - name: SQL under FEX - backup, recreate, restore
+        # Not -e: the helpers come from scripts that run without it, and each
+        # step that matters below is checked explicitly.
+        run: |
+          set -uo pipefail
+          set +H
+          . scripts/_arm64-compose.sh
+          C=$(arm64_compose_files)
+
+          arm64_start_sql 5 || die "SQL did not start"
+          arm64_sql -Q "CREATE DATABASE [$ARM64_DB]" || die "CREATE DATABASE failed"
+          arm64_sql -d "$ARM64_DB" -Q "CREATE TABLE dbo.SmokeMarker(v int); INSERT dbo.SmokeMarker VALUES (42)" \
+            || die "could not write the marker row"
+
+          # Fresh volume: /backups is root-owned until the backup script fixes it.
+          docker compose $C exec -T sql ls -ld /backups
+          bash scripts/arm64-backup.sh --once || die "backup failed"
+
+          # Recreating SQL empties its tmpfs data dir, as after a crash.
+          arm64_start_sql 5 || die "SQL did not start the second time"
+          n=$(arm64_sql -h-1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM sys.databases WHERE name='$ARM64_DB'" | tr -d '[:space:]')
+          [ "$n" = 0 ] || die "expected an empty SQL after the recreate, got '$n'"
+
+          arm64_restore_newest_backup || die "restore failed"
+          v=$(arm64_sql -d "$ARM64_DB" -h-1 -W -Q "SET NOCOUNT ON; SELECT v FROM dbo.SmokeMarker" | tr -d '[:space:]')
+          [ "$v" = 42 ] || die "restored database lacks the marker row (got '$v')"
+          ok "backup and restore work under FEX"
+
+      - name: SQL log and tear down
+        if: always()
+        run: |
+          . scripts/_arm64-compose.sh
+          C=$(arm64_compose_files)
+          docker compose $C logs sql 2>&1 | tail -60
+          docker compose $C down -v
