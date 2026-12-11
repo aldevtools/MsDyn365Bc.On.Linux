@@ -250,8 +250,7 @@ using System.Threading.Tasks;
 ///   change in entrypoint.sh: ManagementApiServicesEnabled is forced off, because its host
 ///   File.Delete()s a Unix socket path in a directory that does not exist.
 ///   Applied on BC 30 and later only: before that the hosts go through UseHttpSys, where
-///   HttpSysStub already splits the ports. Not covered: BC 30 still returns HTTP 422
-///   publishing the test framework apps.
+///   HttpSysStub already splits the ports.
 /// Patch #34: DevTestRunnerCodeunit.OnBeforeTestRunAsync (Nav.Ncl.dll) — issue #97
 ///   The altool/TestRunnerHub runner drives tests through this C# test runner, not an AL Test
 ///   Runner codeunit, so the "Test Runner - Mgt" events never fire and Microsoft's
