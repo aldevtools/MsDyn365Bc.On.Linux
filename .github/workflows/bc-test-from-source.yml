@@ -254,6 +254,14 @@ on:
         required: false
         type: boolean
         default: false
+      backup_retention_days:
+        description: >-
+          Days GitHub keeps the backup_database artifact. A job that restores
+          it with database_bak_artifact, also a re-run of only that job, needs
+          it to still exist.
+        required: false
+        type: number
+        default: 1
       extra_apps:
         description: >-
           Newline-separated names of Microsoft apps from the BC artifact to
@@ -795,9 +803,11 @@ jobs:
     steps:
       # A self-hosted runner keeps its workspace between jobs. Without this, a
       # previous job's extra-symbols/ (another project's third-party apps) or
-      # build/ would be merged into, published and tested with this one.
+      # build/ would be merged into, published and tested with this one, and
+      # its database-in/ or database/ backup (0.5 GB and more) would stay on
+      # disk or be restored in place of a missing one.
       - name: Clear the previous job's files
-        run: rm -rf extra-symbols symbols build compile-logs bc-logs artifact-staging
+        run: rm -rf extra-symbols symbols build compile-logs bc-logs artifact-staging database-in database
 
       # ─── Phase 1: cheap parallel-friendly checkouts ──────────────────
       - name: Checkout your repo
@@ -913,6 +923,12 @@ jobs:
       # ─── Phase 3: figure out the BC_KEEP_APP_IDS for the entrypoint ──
       # Must run BEFORE 'docker compose up' so the env propagates into
       # the container's selective filter step at DB setup time.
+      - name: Check the prebuilt database inputs
+        if: ${{ inputs.database_bak != '' && inputs.database_bak_artifact != '' }}
+        run: |
+          echo "::error::set database_bak or database_bak_artifact, not both"
+          exit 1
+
       - name: Download the prebuilt database
         if: ${{ inputs.database_bak_artifact != '' }}
         uses: actions/download-artifact@v4
@@ -928,13 +944,16 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$DATABASE_BAK_ARTIFACT" ]; then
-            [ -z "$DATABASE_BAK" ] || { echo "::error::set database_bak or database_bak_artifact, not both"; exit 1; }
             BAK="$GITHUB_WORKSPACE/database-in/database.bak"
             [ -f "$BAK" ] || { echo "::error::artifact $DATABASE_BAK_ARTIFACT has no database.bak"; exit 1; }
             ls -l "$BAK"
-            # docker-compose.yml mounts BC_DATABASE_BAK_HOST_PATH read-only
-            # into the sql container at /bc/database.bak.
+            # The overlay docker-compose.database-bak.yml mounts
+            # BC_DATABASE_BAK_HOST_PATH read-only into the sql container at
+            # /bc/database.bak. Only this input adds it, so database_bak
+            # callers keep every path in the sql container as before. Added to
+            # a COMPOSE_FILE the runner may already set (e.g. snapshot mode).
             echo "BC_DATABASE_BAK_HOST_PATH=$BAK" >> "$GITHUB_ENV"
+            echo "COMPOSE_FILE=${COMPOSE_FILE:-docker-compose.yml}:docker-compose.database-bak.yml" >> "$GITHUB_ENV"
             DATABASE_BAK=/bc/database.bak
           fi
           {
@@ -1767,7 +1786,7 @@ jobs:
         with:
           name: database-${{ inputs.artifact_name_suffix }}
           path: database/database.bak
-          retention-days: 1
+          retention-days: ${{ inputs.backup_retention_days }}
           compression-level: 0
 
       - name: Run AL tests

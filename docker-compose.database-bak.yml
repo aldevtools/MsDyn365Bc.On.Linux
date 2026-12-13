@@ -1,0 +1,13 @@
+# Overlay for a prebuilt database from outside the image (the workflow input
+# database_bak_artifact). Opt-in, so callers that do not use it keep every
+# path in the sql container as it was:
+#
+#   BC_DATABASE_BAK_HOST_PATH=/path/to/database.bak BC_DATABASE_BAK=/bc/database.bak \
+#     docker compose -f docker-compose.yml -f docker-compose.database-bak.yml up -d
+#
+# SQL Server reads the backup from this read-only mount, so the file takes no
+# space on the data tmpfs.
+services:
+  sql:
+    volumes:
+      - ${BC_DATABASE_BAK_HOST_PATH:?set BC_DATABASE_BAK_HOST_PATH to the backup on the host}:/bc/database.bak:ro
