@@ -176,6 +176,8 @@ on:
             "50000..50100|130450..130459"        multiple ranges (pipe-separated)
             "50000,50001,50002"                  explicit ids (comma-separated)
             "50000..50100,130450,200000..210000" mixed
+          Empty ("") runs no tests: the job compiles and publishes only, for
+          example to build the backup_database artifact for other jobs.
         required: true
         type: string
       preprocessor_symbols:
@@ -198,6 +200,18 @@ on:
         required: false
         type: string
         default: ""
+      database_bak_artifact:
+        description: >-
+          Like database_bak, but the backup comes from an artifact of this
+          workflow run instead of the SQL image: the name of an artifact that
+          holds database.bak, e.g. database-<artifact_name_suffix> uploaded by
+          an earlier job with backup_database. The job downloads it and mounts
+          the file read-only into the sql container, so the restore needs no
+          image of your own and no space on the SQL data tmpfs for the backup
+          file. Set at most one of database_bak and database_bak_artifact.
+        required: false
+        type: string
+        default: ""
       registry_username:
         description: >-
           User for docker login to the registry of sql_image; the login is
@@ -209,7 +223,8 @@ on:
         description: >-
           Comma-separated app IDs from app_dirs/test_app_dirs that are compiled
           but not published, because the prebuilt database already has them in
-          this version. Only used together with database_bak.
+          this version. Only used together with database_bak or
+          database_bak_artifact.
         required: false
         type: string
         default: ""
@@ -217,7 +232,7 @@ on:
         description: >-
           After publishing, back up the BC database to database.bak and upload
           it as artifact database-<artifact_name_suffix>. Used to build a
-          prebuilt database for database_bak.
+          prebuilt database for database_bak or database_bak_artifact.
         required: false
         type: boolean
         default: false
@@ -781,18 +796,37 @@ jobs:
       # ─── Phase 3: figure out the BC_KEEP_APP_IDS for the entrypoint ──
       # Must run BEFORE 'docker compose up' so the env propagates into
       # the container's selective filter step at DB setup time.
+      - name: Download the prebuilt database
+        if: ${{ inputs.database_bak_artifact != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.database_bak_artifact }}
+          path: database-in
+
       - name: Use the prebuilt database
-        if: ${{ inputs.database_bak != '' }}
+        if: ${{ inputs.database_bak != '' || inputs.database_bak_artifact != '' }}
         env:
           DATABASE_BAK: ${{ inputs.database_bak }}
+          DATABASE_BAK_ARTIFACT: ${{ inputs.database_bak_artifact }}
         run: |
+          set -euo pipefail
+          if [ -n "$DATABASE_BAK_ARTIFACT" ]; then
+            [ -z "$DATABASE_BAK" ] || { echo "::error::set database_bak or database_bak_artifact, not both"; exit 1; }
+            BAK="$GITHUB_WORKSPACE/database-in/database.bak"
+            [ -f "$BAK" ] || { echo "::error::artifact $DATABASE_BAK_ARTIFACT has no database.bak"; exit 1; }
+            ls -l "$BAK"
+            # docker-compose.yml mounts BC_DATABASE_BAK_HOST_PATH read-only
+            # into the sql container at /bc/database.bak.
+            echo "BC_DATABASE_BAK_HOST_PATH=$BAK" >> "$GITHUB_ENV"
+            DATABASE_BAK=/bc/database.bak
+          fi
           {
             echo "BC_DATABASE_BAK=$DATABASE_BAK"
             echo "BC_CLEAR_ALL_APPS=none"
           } >> "$GITHUB_ENV"
 
       - name: Resolve apps to keep in BC database
-        if: ${{ inputs.database_bak == '' }}
+        if: ${{ inputs.database_bak == '' && inputs.database_bak_artifact == '' }}
         env:
           APP_DIRS: ${{ inputs.app_dirs }}
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
@@ -1390,7 +1424,7 @@ jobs:
       # must run before the positive-only publish/smoke path: the former
       # Patch #16b made every later step green even with a wrong password.
       - name: Check that BC restored the prebuilt database
-        if: ${{ inputs.database_bak != '' }}
+        if: ${{ inputs.database_bak != '' || inputs.database_bak_artifact != '' }}
         working-directory: bc-linux
         run: |
           docker compose logs bc 2>&1 | grep -q "Restoring .* from the prebuilt database" \
@@ -1412,7 +1446,8 @@ jobs:
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
           EXTRA_SYMBOLS_ARTIFACT_NAME: ${{ inputs.extra_symbols_artifact_name }}
           EXTRA_SYMBOLS_ARTIFACT_SUBDIR: ${{ inputs.extra_symbols_artifact_subdir }}
-          DATABASE_BAK: ${{ inputs.database_bak }}
+          # Non-empty when the database is restored from a prebuilt backup.
+          DATABASE_BAK: ${{ inputs.database_bak || inputs.database_bak_artifact }}
           SKIP_PUBLISH_APP_IDS: ${{ inputs.skip_publish_app_ids }}
         run: |
           set -e
@@ -1541,6 +1576,7 @@ jobs:
           compression-level: 0
 
       - name: Run AL tests
+        if: ${{ inputs.codeunit_range != '' }}
         working-directory: bc-linux
         env:
           APP_DIRS: ${{ inputs.app_dirs }}
