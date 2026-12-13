@@ -7,6 +7,7 @@ on:
       - 'src/**'
       - 'scripts/**'
       - 'extensions/**'
+  # A dispatch on a pin branch (corpus pins) tags only <sha> and rdlc-<sha>: :latest and :rdlc stay on master's image.
   workflow_dispatch:
 
 env:
@@ -53,7 +54,7 @@ jobs:
         file: src/Dockerfile
         push: true
         tags: |
-          ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          ${{ github.ref == 'refs/heads/master' && format('{0}/{1}:latest', env.REGISTRY, env.IMAGE_NAME) || '' }}
           ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
         # Registry-backed layer cache for this workflow's own rebuilds.
         # test-versions.yml's build job deliberately does NOT share it: that
@@ -70,7 +71,7 @@ jobs:
         push: true
         build-args: BC_WITH_RDLC=1
         tags: |
-          ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:rdlc
+          ${{ github.ref == 'refs/heads/master' && format('{0}/{1}:rdlc', env.REGISTRY, env.IMAGE_NAME) || '' }}
           ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:rdlc-${{ github.sha }}
         # Its own cache ref, so the Mono stage is not reinstalled on every
         # push. Reads the default cache too, for the layers both builds share.
