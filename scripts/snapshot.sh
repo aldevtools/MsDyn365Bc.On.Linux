@@ -218,11 +218,17 @@ snapshot_key_long() {
   local art
   art=$(_artifact_key) || { _no_artifact_key_msg >&2; return 1; }
   # A checkpoint pairs with the database it booted from. Only a prebuilt
-  # database (BC_DATABASE_BAK: a backup path inside the sql image) makes that
+  # database (BC_DATABASE_BAK: a backup path inside the sql image, or a file
+  # mounted from the host by BC_DATABASE_BAK_HOST_PATH) makes that
   # pair vary between runs, so its identity enters the key only when it is
   # set — every key computed before this line existed stays valid.
   local database=""
-  if [ -n "${BC_DATABASE_BAK:-}" ]; then
+  if [ -n "${BC_DATABASE_BAK_HOST_PATH:-}" ] && [ -n "${BC_DATABASE_BAK:-}" ]; then
+    # Mounted from the host: the file can change under the same path, so its
+    # content is the identity.
+    database="database=$(sha256sum "$BC_DATABASE_BAK_HOST_PATH" | cut -c1-16)|$BC_DATABASE_BAK
+"
+  elif [ -n "${BC_DATABASE_BAK:-}" ]; then
     database="database=$(_sql_image_id)|$BC_DATABASE_BAK
 "
   fi
