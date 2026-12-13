@@ -1030,14 +1030,30 @@ fi
 # With tenantid set, real encryption works with Patch #26 disabled: measured on
 # BC 28.4, EnableEncryption succeeds and EncryptText returns 344 bytes of real
 # ciphertext instead of the pass-through proxy's 16.
-# A prebuilt database records the key file name of the machine that made it;
-# the file is not here, so every decrypt would fail. Forget it. A backup made by
-# the workflow's backup_database step does not contain the Test Runner
-# Extension, so the boot installs it fresh and its install codeunit creates a
-# new key (see the encryption report after the Test Runner Extension publish).
+# A prebuilt database records the key file name of the machine that made it.
+# The workflow's backup_database step ships that key file next to the backup,
+# and docker-compose.database-bak.yml mounts it at $BC_DATABASE_KEYS_DIR: copy
+# it to the keys directory, so the restored tenant keeps the key it was built
+# with, as the database keeps the Test Runner Extension that created it. Any
+# other prebuilt database has no file here, so every decrypt would fail: forget
+# the name. If that database lacks the Test Runner Extension, the boot installs
+# it and its install codeunit creates a new key (see the encryption report
+# after the Test Runner Extension publish).
+BC_KEYS_DIR="/bc/service/Keys"
+BC_DATABASE_KEYS_DIR="/bc/database-keys"
 if [ -n "${BC_DATABASE_BAK:-}" ]; then
-    $SQLCMD_DB -Q "UPDATE [\$ndo\$tenantproperty] SET encryptionkeyfilename = NULL;" 2>/dev/null
-    log_step "Prebuilt database: cleared the tenant encryption key of the machine that built it"
+    BAK_KEY_FILE=$($SQLCMD_DB -h -1 -W -Q "SET NOCOUNT ON; SELECT ISNULL(encryptionkeyfilename, N'') FROM [\$ndo\$tenantproperty];" 2>/dev/null | head -1 | tr -d '\r')
+    case "$BAK_KEY_FILE" in */*|.*) BAK_KEY_FILE="" ;; esac
+    if [ -n "$BAK_KEY_FILE" ] && [ -f "$BC_DATABASE_KEYS_DIR/$BAK_KEY_FILE" ]; then
+        mkdir -p "$BC_KEYS_DIR"
+        cp "$BC_DATABASE_KEYS_DIR/$BAK_KEY_FILE" "$BC_KEYS_DIR/$BAK_KEY_FILE"
+        log_step "Prebuilt database: restored its tenant encryption key $BAK_KEY_FILE"
+    elif [ -n "$BAK_KEY_FILE" ] && [ -f "$BC_KEYS_DIR/$BAK_KEY_FILE" ]; then
+        log_step "Prebuilt database: tenant encryption key $BAK_KEY_FILE already in place (restart)"
+    else
+        $SQLCMD_DB -Q "UPDATE [\$ndo\$tenantproperty] SET encryptionkeyfilename = NULL;" 2>/dev/null
+        log_step "Prebuilt database: cleared the tenant encryption key of the machine that built it"
+    fi
 fi
 $SQLCMD_DB -Q "UPDATE [\$ndo\$tenantproperty] SET tenanttype = 1;" 2>/dev/null
 $SQLCMD_DB -Q "UPDATE [\$ndo\$tenantproperty] SET tenantid = N'default' WHERE ISNULL(tenantid, N'') = N'';" 2>/dev/null
@@ -1606,8 +1622,8 @@ fi
 # decrypt fails with NavEncryptionKeyNotFoundException rather than "no key".
 # Symlink the directory onto /bc/service so the two halves survive together.
 # Runs on every boot: the symlink lives on the ephemeral layer even when the
-# stamped Step 2 is skipped.
-BC_KEYS_DIR="/bc/service/Keys"
+# stamped Step 2 is skipped. BC_KEYS_DIR is set with the prebuilt database's
+# key above.
 mkdir -p "$BC_KEYS_DIR"
 for _server_dir in /usr/share/Microsoft/"Microsoft Dynamics NAV"/*/Server; do
     [ -d "$_server_dir" ] || continue
@@ -2020,9 +2036,9 @@ PYEOF
         # The selective/keep-set path above handles this when BC_KEEP_APP_IDS
         # is set; this block covers the interactive / Codespace case.
         # A prebuilt database (BC_DATABASE_BAK) already has the apps it was
-        # built with installed, so it gets only the Test Runner Extension below.
+        # built with installed, so it gets at most the Test Runner Extension below.
         if [ -n "${BC_DATABASE_BAK:-}" ]; then
-            echo "[entrypoint] Prebuilt database: keeping its apps, publishing only the Test Runner Extension"
+            echo "[entrypoint] Prebuilt database: keeping its apps"
         elif [ -z "${BC_KEEP_APP_IDS:-}" ]; then
             echo "[entrypoint] Publishing test toolkit apps (default flow)..."
             TF_INSTALL_ORDER=$(python3 - "$ARTIFACTS" << 'PYEOF'
@@ -2096,8 +2112,25 @@ PYEOF
             done
         fi
 
+        # A prebuilt database made by the workflow's backup_database step keeps
+        # the Test Runner Extension that was installed when it was built, so
+        # its apps were installed in the same order as on a fresh boot. When
+        # that is this image's version, publishing it again would only be
+        # refused as already deployed: skip it. Its key came with the backup.
+        TRE_INSTALLED=""
+        if [ -n "${BC_DATABASE_BAK:-}" ] && [ -f /bc/testrunner/TestRunner.app ]; then
+            TRE_ID_VERSION=$(python3 -c 'import zipfile,re; m=zipfile.ZipFile("/bc/testrunner/TestRunner.app").read("NavxManifest.xml").decode("utf-8-sig"); a=re.search(r"<App [^>]*", m).group(0); print(re.search(r"\bId=\"([^\"]+)\"", a).group(1).lower(), re.search(r"\bVersion=\"([^\"]+)\"", a).group(1))' 2>/dev/null)
+            if [ -n "$TRE_ID_VERSION" ]; then
+                read -r TRE_ID TRE_VERSION <<< "$TRE_ID_VERSION"
+                TRE_FOUND=$($SQLCMD_DB -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM [Published Application] pa JOIN [NAV App Installed App] i ON i.[Package ID] = pa.[Package ID] WHERE LOWER(CONVERT(VARCHAR(36), pa.[ID])) = '$TRE_ID' AND CONCAT(pa.[Version Major], '.', pa.[Version Minor], '.', pa.[Version Build], '.', pa.[Version Revision]) = '$TRE_VERSION';" 2>/dev/null | head -1 | tr -d '[:space:]')
+                [ "${TRE_FOUND:-0}" = "0" ] || TRE_INSTALLED="$TRE_VERSION"
+            fi
+        fi
+
         # Publish our TestRunner Extension (custom API for test execution, depends on MS Test Runner)
-        if [ -f /bc/testrunner/TestRunner.app ]; then
+        if [ -n "$TRE_INSTALLED" ]; then
+            echo "[entrypoint] Prebuilt database: Test Runner Extension $TRE_INSTALLED already installed, not published again"
+        elif [ -f /bc/testrunner/TestRunner.app ]; then
             echo "[entrypoint] Publishing Test Runner Extension..."
             HTTP_CODE=$(curl -s -o /tmp/testrunner-publish.out -w "%{http_code}" --max-time 30 \
                 -u "$BC_SERVER_USERNAME:$BC_SERVER_PASSWORD" -X POST \
@@ -2106,13 +2139,15 @@ PYEOF
             echo "[entrypoint] Test Runner Extension: HTTP $HTTP_CODE"
             boot_publish_check "Test Runner Extension" "$HTTP_CODE" /tmp/testrunner-publish.out || true
             rm -f /tmp/testrunner-publish.out
-
+        fi
+        if [ -f /bc/testrunner/TestRunner.app ]; then
             # Report the tenant encryption key (issue #75). The key itself is
             # created by that extension's install codeunit, through BC's own
-            # CreateEncryptionKey() — this only reads back what the tier
-            # recorded, so a tier without a key says so in the boot log
-            # instead of surfacing as "An encryption key is required to
-            # complete the request." in the first AL test that encrypts.
+            # CreateEncryptionKey(), or came with a prebuilt database. This
+            # only reads back what the tier recorded, so a tier without a key
+            # says so in the boot log instead of surfacing as "An encryption
+            # key is required to complete the request." in the first AL test
+            # that encrypts.
             ENC_KEY_FILE=$($SQLCMD_DB -h -1 -W -Q "SET NOCOUNT ON; SELECT ISNULL(encryptionkeyfilename, N'') FROM [\$ndo\$tenantproperty];" 2>/dev/null | head -1 | tr -d '\r')
             if [ -n "$ENC_KEY_FILE" ] && [ -f "$BC_KEYS_DIR/$ENC_KEY_FILE" ]; then
                 echo "[entrypoint] Tenant encryption key: $ENC_KEY_FILE"

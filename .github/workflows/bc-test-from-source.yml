@@ -176,6 +176,8 @@ on:
             "50000..50100|130450..130459"        multiple ranges (pipe-separated)
             "50000,50001,50002"                  explicit ids (comma-separated)
             "50000..50100,130450,200000..210000" mixed
+          Empty ("") runs no tests: the job compiles and publishes only, for
+          example to build the backup_database artifact for other jobs.
         required: true
         type: string
       preprocessor_symbols:
@@ -198,6 +200,18 @@ on:
         required: false
         type: string
         default: ""
+      database_bak_artifact:
+        description: >-
+          Like database_bak, but the backup comes from an artifact of this
+          workflow run instead of the SQL image: the name of an artifact that
+          holds database.bak, e.g. database-<artifact_name_suffix> uploaded by
+          an earlier job with backup_database. The job downloads it and mounts
+          the file read-only into the sql container, so the restore needs no
+          image of your own and no space on the SQL data tmpfs for the backup
+          file. Set at most one of database_bak and database_bak_artifact.
+        required: false
+        type: string
+        default: ""
       registry_username:
         description: >-
           User for docker login to the registry of sql_image; the login is
@@ -209,7 +223,8 @@ on:
         description: >-
           Comma-separated app IDs from app_dirs/test_app_dirs that are compiled
           but not published, because the prebuilt database already has them in
-          this version. Only used together with database_bak.
+          this version. Only used together with database_bak or
+          database_bak_artifact.
         required: false
         type: string
         default: ""
@@ -217,10 +232,18 @@ on:
         description: >-
           After publishing, back up the BC database to database.bak and upload
           it as artifact database-<artifact_name_suffix>. Used to build a
-          prebuilt database for database_bak.
+          prebuilt database for database_bak or database_bak_artifact.
         required: false
         type: boolean
         default: false
+      backup_retention_days:
+        description: >-
+          Days GitHub keeps the backup_database artifact. A job that restores
+          it with database_bak_artifact, also a re-run of only that job, needs
+          it to still exist.
+        required: false
+        type: number
+        default: 1
       extra_apps:
         description: >-
           Newline-separated names of Microsoft apps from the BC artifact to
@@ -686,9 +709,11 @@ jobs:
     steps:
       # A self-hosted runner keeps its workspace between jobs. Without this, a
       # previous job's extra-symbols/ (another project's third-party apps) or
-      # build/ would be merged into, published and tested with this one.
+      # build/ would be merged into, published and tested with this one, and
+      # its database-in/ or database/ backup (0.5 GB and more) would stay on
+      # disk or be restored in place of a missing one.
       - name: Clear the previous job's files
-        run: rm -rf extra-symbols symbols build compile-logs bc-logs artifact-staging
+        run: rm -rf extra-symbols symbols build compile-logs bc-logs artifact-staging database-in database
 
       # ─── Phase 1: cheap parallel-friendly checkouts ──────────────────
       - name: Checkout your repo
@@ -804,23 +829,56 @@ jobs:
       # ─── Phase 3: figure out the BC_KEEP_APP_IDS for the entrypoint ──
       # Must run BEFORE 'docker compose up' so the env propagates into
       # the container's selective filter step at DB setup time.
+      - name: Check the prebuilt database inputs
+        if: ${{ inputs.database_bak != '' && inputs.database_bak_artifact != '' }}
+        run: |
+          echo "::error::set database_bak or database_bak_artifact, not both"
+          exit 1
+
+      - name: Download the prebuilt database
+        if: ${{ inputs.database_bak_artifact != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.database_bak_artifact }}
+          path: database-in
+
       - name: Use the prebuilt database
-        if: ${{ inputs.database_bak != '' }}
+        if: ${{ inputs.database_bak != '' || inputs.database_bak_artifact != '' }}
         env:
           DATABASE_BAK: ${{ inputs.database_bak }}
+          DATABASE_BAK_ARTIFACT: ${{ inputs.database_bak_artifact }}
         run: |
+          set -euo pipefail
+          if [ -n "$DATABASE_BAK_ARTIFACT" ]; then
+            BAK="$GITHUB_WORKSPACE/database-in/database.bak"
+            [ -f "$BAK" ] || { echo "::error::artifact $DATABASE_BAK_ARTIFACT has no database.bak"; exit 1; }
+            ls -l "$BAK"
+            # The overlay docker-compose.database-bak.yml mounts
+            # BC_DATABASE_BAK_HOST_PATH read-only into the sql container at
+            # /bc/database.bak, and the backup's tenant encryption key
+            # (BC_DATABASE_KEYS_HOST_PATH, keys/ of the artifact) into the bc
+            # container. Only this input adds it, so database_bak callers keep
+            # every container path as before. Added to a COMPOSE_FILE the
+            # runner may already set (e.g. snapshot mode).
+            mkdir -p "$GITHUB_WORKSPACE/database-in/keys"
+            {
+              echo "BC_DATABASE_BAK_HOST_PATH=$BAK"
+              echo "BC_DATABASE_KEYS_HOST_PATH=$GITHUB_WORKSPACE/database-in/keys"
+              echo "COMPOSE_FILE=${COMPOSE_FILE:-docker-compose.yml}:docker-compose.database-bak.yml"
+            } >> "$GITHUB_ENV"
+            DATABASE_BAK=/bc/database.bak
+          fi
           {
             echo "BC_DATABASE_BAK=$DATABASE_BAK"
             echo "BC_CLEAR_ALL_APPS=none"
           } >> "$GITHUB_ENV"
 
       - name: Resolve apps to keep in BC database
-        if: ${{ inputs.database_bak == '' }}
+        if: ${{ inputs.database_bak == '' && inputs.database_bak_artifact == '' }}
         env:
           APP_DIRS: ${{ inputs.app_dirs }}
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
           EXTRA_APPS: ${{ inputs.extra_apps }}
-          BACKUP_DATABASE: ${{ inputs.backup_database }}
         run: |
           bash bc-linux/scripts/workflow-summary.sh begin RESOLVE "Resolve apps to keep"
           # Walk the consumer's app.json files (production + test) AND
@@ -850,11 +908,6 @@ jobs:
               ARGS+=(--extra-app-name "$name")
             fi
           done <<< "$EXTRA_APPS"
-          # The backup step removes the Test Runner Extension through the
-          # automation API, which needs _Exclude_APIV2_ installed.
-          if [ "$BACKUP_DATABASE" = "true" ]; then
-            ARGS+=(--extra-app-name "_Exclude_APIV2_")
-          fi
           KEEP_IDS=$(python3 bc-linux/scripts/resolve-keep-app-ids.py \
             "${ARGS[@]}" \
             --artifact-dir "$BC_ARTIFACTS_DIR")
@@ -1413,7 +1466,7 @@ jobs:
       # must run before the positive-only publish/smoke path: the former
       # Patch #16b made every later step green even with a wrong password.
       - name: Check that BC restored the prebuilt database
-        if: ${{ inputs.database_bak != '' }}
+        if: ${{ inputs.database_bak != '' || inputs.database_bak_artifact != '' }}
         working-directory: bc-linux
         run: |
           docker compose logs bc 2>&1 | grep -q "Restoring .* from the prebuilt database" \
@@ -1435,7 +1488,8 @@ jobs:
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
           EXTRA_SYMBOLS_ARTIFACT_NAME: ${{ inputs.extra_symbols_artifact_name }}
           EXTRA_SYMBOLS_ARTIFACT_SUBDIR: ${{ inputs.extra_symbols_artifact_subdir }}
-          DATABASE_BAK: ${{ inputs.database_bak }}
+          # Non-empty when the database is restored from a prebuilt backup.
+          DATABASE_BAK: ${{ inputs.database_bak || inputs.database_bak_artifact }}
           SKIP_PUBLISH_APP_IDS: ${{ inputs.skip_publish_app_ids }}
         run: |
           set -e
@@ -1515,55 +1569,39 @@ jobs:
       - name: Back up the BC database
         if: ${{ inputs.backup_database }}
         working-directory: bc-linux
-        env:
-          AUTH: "BCRUNNER:Admin123!"
         run: |
           set -euo pipefail
           mkdir -p ../database
-          # The Test Runner Extension must not ride along in the backup: an
-          # older backup would keep an older extension, and a restore would
-          # not install it, so its install codeunit would not create the
-          # tenant encryption key. Uninstall and unpublish it with BC's
-          # automation API (the dev endpoint has no DELETE); every restore
-          # then publishes the image's current extension at boot. The
-          # company segment in the URL is what lets the API run without
-          # ServicesDefaultCompany. Nothing depends on the extension, so
-          # nothing blocks the unpublish.
-          APP_ID=$(docker compose exec -T bc python3 -c 'import zipfile,re; m=zipfile.ZipFile("/bc/testrunner/TestRunner.app").read("NavxManifest.xml").decode("utf-8-sig"); print(re.search("Id=\"([^\"]+)\"", m).group(1))')
-          [ -n "$APP_ID" ] || { echo "::error::could not read the Test Runner Extension app id from /bc/testrunner/TestRunner.app"; exit 1; }
-          API="http://localhost:${BC_API_PORT:-7052}/BC/api/microsoft/automation/v2.0"
-          COMPANY_ID=$(curl -sf -u "$AUTH" "$API/companies" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"][0]["id"])') \
-            || { echo "::error::the automation API did not list a company (is _Exclude_APIV2_ installed?)"; exit 1; }
-          EXT="$API/companies($COMPANY_ID)/extensions"
-          # The entity key is the package id, not the app id.
-          PACKAGE_ID=$(curl -sf -u "$AUTH" "$EXT?\$filter=id%20eq%20$APP_ID" \
-            | python3 -c 'import json,sys; v=json.load(sys.stdin)["value"]; print(v[0]["packageId"] if v else "")')
-          if [ -n "$PACKAGE_ID" ]; then
-            for action in uninstall unpublish; do
-              curl -sf -u "$AUTH" -X POST -H "Content-Type: application/json" -d '{}' \
-                "$EXT($PACKAGE_ID)/Microsoft.NAV.$action" >/dev/null \
-                || { echo "::error::automation API $action of the Test Runner Extension ($APP_ID) failed"; exit 1; }
-            done
-          fi
-          LEFT=$(curl -sf -u "$AUTH" "$EXT?\$filter=id%20eq%20$APP_ID" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["value"]))')
-          [ "$LEFT" = "0" ] || { echo "::error::the Test Runner Extension ($APP_ID) is still published"; exit 1; }
-          echo "Test Runner Extension ($APP_ID) is not in the database"
+          # The backup holds exactly the apps this job has, the Test Runner
+          # Extension included, so a restore has them in the same install
+          # order as a fresh boot. That extension's install codeunit created
+          # the tenant encryption key; the key file is on the bc container,
+          # not in the database, so it goes into the artifact next to the
+          # backup (keys/). A restore (entrypoint, BC_DATABASE_BAK) copies it
+          # back and does not publish the extension again.
           docker compose exec -T -e DB="${BC_DATABASE:-CRONUS}" sql bash -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -C -No -b -Q "BACKUP DATABASE [$DB] TO DISK=N'"'"'/var/opt/mssql/data/database.bak'"'"' WITH COPY_ONLY, COMPRESSION, INIT"'
           # tmpfs: docker cp cannot read it, stream the file instead
           docker compose exec -T sql cat /var/opt/mssql/data/database.bak > ../database/database.bak
           docker compose exec -T sql rm -f /var/opt/mssql/data/database.bak
-          ls -l ../database/database.bak
+          KEY_FILE=$(docker compose exec -T -e DB="${BC_DATABASE:-CRONUS}" sql bash -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -C -No -b -d "$DB" -h -1 -W -Q "SET NOCOUNT ON; SELECT ISNULL(encryptionkeyfilename, N'"''"') FROM [\$ndo\$tenantproperty]"' | head -1 | tr -d '\r')
+          if [ -n "$KEY_FILE" ]; then
+            case "$KEY_FILE" in */*|.*) echo "::error::unexpected encryption key file name '$KEY_FILE'"; exit 1 ;; esac
+            mkdir -p ../database/keys
+            docker compose exec -T -e F="$KEY_FILE" bc bash -c 'cat "/bc/service/Keys/$F"' > "../database/keys/$KEY_FILE"
+          fi
+          ls -lR ../database
 
       - name: Upload the BC database
         if: ${{ inputs.backup_database }}
         uses: actions/upload-artifact@v4
         with:
           name: database-${{ inputs.artifact_name_suffix }}
-          path: database/database.bak
-          retention-days: 1
+          path: database/
+          retention-days: ${{ inputs.backup_retention_days }}
           compression-level: 0
 
       - name: Run AL tests
+        if: ${{ inputs.codeunit_range != '' }}
         working-directory: bc-linux
         env:
           APP_DIRS: ${{ inputs.app_dirs }}

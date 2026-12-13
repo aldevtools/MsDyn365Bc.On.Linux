@@ -85,6 +85,21 @@ else
   printf '  ok    %-12s %s\n' invalidates "a different prebuilt database path"
 fi
 
+# A backup mounted from the host (BC_DATABASE_BAK_HOST_PATH, the workflow input
+# database_bak_artifact) always sits at the same path inside the sql container,
+# so its content has to be in the key: a new backup under the same path is a miss.
+printf 'backup one' > "$TMP/one.bak"
+printf 'backup two' > "$TMP/two.bak"
+MOUNTED=$(key BC_KEEP_APP_IDS=aaa,bbb BC_DATABASE_BAK=/bc/database.bak BC_DATABASE_BAK_HOST_PATH="$TMP/one.bak")
+CHANGED=$(key BC_KEEP_APP_IDS=aaa,bbb BC_DATABASE_BAK=/bc/database.bak BC_DATABASE_BAK_HOST_PATH="$TMP/two.bak")
+AGAIN=$(key   BC_KEEP_APP_IDS=aaa,bbb BC_DATABASE_BAK=/bc/database.bak BC_DATABASE_BAK_HOST_PATH="$TMP/one.bak")
+if [ -z "$MOUNTED" ] || [ "$MOUNTED" = "$CHANGED" ] || [ "$MOUNTED" != "$AGAIN" ]; then
+  echo "  FAIL  invalidates  a different backup file mounted from the host (one=$MOUNTED two=$CHANGED again=$AGAIN)"
+  FAIL=1
+else
+  printf '  ok    %-12s %s\n' invalidates "a different backup file mounted from the host"
+fi
+
 # Localization. The country lives in the resolved APP url (the platform url is
 # country-independent) AND in BC_COUNTRY on bc's environment, so it is keyed
 # twice over. Asserted on the artifact path here and the env path below, because
