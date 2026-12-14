@@ -26,6 +26,8 @@ services:
     #
     # Apps using AL's `OptimizeForTextSearch = true` need the Full-Text
     # Search component, which no official SQL Server Linux image ships.
+    # So do copying a company and creating one: the Base Application
+    # itself has text-optimized fields (BC 27 and later).
     # Use the :2022-fts variant for those — opt-in because FTS adds ~550 MB
     # to the image. See KNOWN-LIMITATIONS.md (issue #20):
     #   BC_SQL_IMAGE=ghcr.io/aldevtools/msdyn365bc.on.linux/mssql:2022-fts docker compose up -d
