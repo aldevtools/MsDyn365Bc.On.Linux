@@ -2115,11 +2115,11 @@ def visit(aid):
         return
     for dep in info.get("dependencies", []):
         visit(dep["id"])
-    # Publish the named apps AND the dependencies they pull in. Tests-TestLibraries
-    # depends on "Application Test Library", which is not in NAMES: the sandbox
-    # database ships it installed, the onprem one does not, so on onprem the
-    # Tests-TestLibraries publish failed with AL1024 and stopped the boot. On sandbox
-    # the extra publish answers 422 "already deployed", which boot_publish_check accepts.
+    # Publish the dependencies the walk reaches too, not only NAMES. Tests-TestLibraries
+    # (BC 28+) depends on "Application Test Library": the sandbox database has it
+    # installed, the onprem one does not, and without it Tests-TestLibraries fails
+    # with AL1024. On sandbox this publish answers 422 "already deployed", which
+    # boot_publish_check accepts.
     if aid in by_name or aid not in BASELINE:
         ordered.append(info["path"])
 for aid in by_name:
