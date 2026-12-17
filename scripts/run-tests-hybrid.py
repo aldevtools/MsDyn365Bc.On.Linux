@@ -185,6 +185,8 @@ def _run_websocket(args, codeunit_ids: list[int], junit_path: str) -> _RunnerRes
     ]
     if args.company:
         cmd += ["--company", args.company]
+    if args.skip_publish:
+        cmd += ["--skip-publish"]
     proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
     r.rc = proc.returncode
@@ -309,6 +311,9 @@ def main() -> int:
                      help="comma-separated AL preprocessor symbols the test app is compiled with. "
                           "The classifier then skips lines in inactive #if branches. "
                           "Omit to scan every branch.")
+    ap.add_argument("--skip-publish", action="store_true",
+                    help="the test app is already installed in this version (restored prebuilt database): "
+                         "the websocket leg does not publish it")
     ap.add_argument("--codeunit-range", default="", help="range filter, same syntax as run-tests.sh")
     ap.add_argument("--junit-output", default="", help="write merged JUnit XML to this path")
     ap.add_argument("--company", default="")

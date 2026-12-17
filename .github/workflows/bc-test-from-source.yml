@@ -1720,8 +1720,12 @@ jobs:
             app="build/$(app_artifact_name "$d" "${ALL_APP_DIRS[@]}").app"
             [ -f "$app" ] || { echo "missing: $app"; exit 1; }
             if [ -n "$DATABASE_BAK" ] && [ -n "$SKIP_PUBLISH_APP_IDS" ]; then
-              app_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig"))["id"].lower())' "project/$d/app.json")
+              read -r app_id app_version < <(python3 -c 'import json,sys; a=json.load(open(sys.argv[1], encoding="utf-8-sig")); print(a["id"].lower(), a["version"])' "project/$d/app.json")
               if [[ ",${SKIP_PUBLISH_APP_IDS,,}," == *",$app_id,"* ]]; then
+                # The publish is skipped, so a database with another version of
+                # this app would run the tests against old code.
+                bash bc-linux/scripts/app-installed-in-db.sh "$app_id" "$app_version" \
+                  || { echo "::error::skip_publish_app_ids lists $app_id ($d), but the prebuilt database has no installed $app_version of it"; exit 1; }
                 echo ">>> Skipping $app (unchanged in the prebuilt database)"
                 SKIPPED_COUNT=$((SKIPPED_COUNT + 1))
                 continue
@@ -1779,6 +1783,11 @@ jobs:
           APP_DIRS: ${{ inputs.app_dirs }}
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
           TEST_COMPANY: ${{ inputs.test_company }}
+          # A test app listed here is already installed in the restored
+          # database (the publish step checked its version); the runner must
+          # not publish it again.
+          DATABASE_BAK: ${{ inputs.database_bak || inputs.database_bak_artifact }}
+          SKIP_PUBLISH_APP_IDS: ${{ inputs.skip_publish_app_ids }}
         run: |
           set -e
           # shellcheck disable=SC1091
@@ -1869,6 +1878,16 @@ jobs:
             APPS_RUN=$((APPS_RUN + 1))
             base=$(basename "$app")
             junit_file="../build/junit-$(app_artifact_name "$d" "${ALL_APP_DIRS[@]}").xml"
+            # The hybrid and websocket runners publish the test app before they
+            # run it; for an app the restored database has, that is a full
+            # second publish of a new package. The altool runner never publishes.
+            SKIP_PUBLISH_ARGS=()
+            if [ -n "$DATABASE_BAK" ] && [ -n "$SKIP_PUBLISH_APP_IDS" ]; then
+              test_app_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig"))["id"].lower())' "../project/$d/app.json")
+              if [[ ",${SKIP_PUBLISH_APP_IDS,,}," == *",$test_app_id,"* ]]; then
+                SKIP_PUBLISH_ARGS=(--skip-publish)
+              fi
+            fi
             echo "=== Running tests in $base ==="
             # Capture output so we can parse the totals for telemetry.
             tmplog=$(mktemp)
@@ -1892,6 +1911,7 @@ jobs:
                 --junit-output "$junit_file" \
                 --altool-cmd "$HOME/.dotnet/tools/al" \
                 --altool-transport "${{ inputs.altool_transport }}" \
+                "${SKIP_PUBLISH_ARGS[@]}" \
                 --port "$BC_DEV_PORT" \
                 --base-url "http://localhost:${BC_ODATA_PORT}/BC" \
                 --dev-url "http://localhost:${BC_DEV_PORT}/BC/dev" \
@@ -1929,6 +1949,7 @@ jobs:
                 --dev-url "http://localhost:${BC_DEV_PORT}/BC/dev" \
                 "${COMPANY_ARGS[@]}" \
                 "${RUNNER_CODEUNIT_ARGS[@]}" \
+                "${SKIP_PUBLISH_ARGS[@]}" \
                 --timeout ${{ inputs.test_timeout_minutes }} 2>&1 | tee "$tmplog"
             fi
             RUN_TESTS_RC=${PIPESTATUS[0]}

@@ -37,6 +37,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 import xml.etree.ElementTree as ET
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -70,7 +71,7 @@ while i < len(args):
     if a == "-w":   wfmt = args[i + 1];   i += 2; continue
     if a == "-X":   method = args[i + 1]; i += 2; continue
     if a == "-d":   data = args[i + 1];   i += 2; continue
-    if a in ("-u", "--max-time", "-H"):   i += 2; continue
+    if a in ("-u", "--max-time", "-H", "-F"):   i += 2; continue
     if a.startswith("-"):
         if "f" in a.lstrip("-"):
             fail_mode = True
@@ -82,7 +83,10 @@ while i < len(args):
 s = load()
 code, body = 404, ""
 
-if url.endswith("/ODataV4/Company"):
+if "/dev/apps" in url:
+    s["app_publishes"] = s.get("app_publishes", 0) + 1
+    code = 200
+elif url.endswith("/ODataV4/Company"):
     code, body = 200, json.dumps({"value": [
         {"Name": "CRONUS", "Id": "aaa-bbb", "Evaluation_Company": True}]})
 elif url.endswith("/api/v2.0/companies"):
@@ -229,6 +233,11 @@ class Run:
         see the session check in main()."""
         return [cu for run in self.state["runs"] for cu in run]
 
+    @property
+    def app_publishes(self) -> int:
+        """POSTs to the dev endpoint's /apps: how often the test app was published."""
+        return self.state.get("app_publishes", 0)
+
     def merged_root(self):
         """Parsed merged report, or None. Returns None rather than raising so
         a run that produced no report at all reports as failed checks instead
@@ -255,8 +264,11 @@ def run_case(root: str, script: str, ids: str, env: dict | None = None,
          "--dev-url", "http://localhost:7049/BC/dev",
          "--junit-output", junit] + (extra or []),
         capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL)
-    with open(state) as fh:
-        st = json.load(fh)
+    # No state file: the script stopped before it called BC once (an unknown option).
+    st = {"requests": {}, "suite": [], "posts": [], "runs": []}
+    if os.path.isfile(state):
+        with open(state) as fh:
+            st = json.load(fh)
     return Run(proc.returncode, proc.stdout + proc.stderr, st, junit)
 
 
@@ -340,6 +352,23 @@ def main() -> int:
         check("it still reports a run total",
               any(ln.startswith("6 total, 6 passed, 0 failed")
                   for ln in r4.out.splitlines()))
+
+        print("\nthe test app is published once, unless it is already installed:")
+        app = os.path.join(root, "test.app")
+        symbols = {"Codeunits": [
+            {"Id": int(cu), "Properties": [{"Name": "Subtype", "Value": "Test"}]}
+            for cu in CODEUNIT_IDS[:3]]}
+        with zipfile.ZipFile(app, "w") as z:
+            z.writestr("SymbolReference.json", json.dumps(symbols))
+        r5 = run_case(root, script, "", extra=["--app", app])
+        check("without --skip-publish the app is published", r5.app_publishes == 1)
+        r6 = run_case(root, script, "", extra=["--app", app, "--skip-publish"])
+        check("with --skip-publish it runs", r6.rc == 0)
+        check("with --skip-publish the app is not published", r6.app_publishes == 0)
+        check("with --skip-publish the codeunits still come from the .app",
+              r6.dispatched == CODEUNIT_IDS[:3])
+        check("with --skip-publish the log says so",
+              "Not publishing test.app" in r6.out)
 
     if failures:
         print(f"\n{len(failures)} check(s) failed: {', '.join(failures)}")

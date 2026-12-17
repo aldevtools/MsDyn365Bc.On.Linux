@@ -10,6 +10,9 @@
 #
 # Options:
 #   --app <path>               Test app file (auto-published + codeunit discovery)
+#   --skip-publish             Do not publish --app; it is already installed in this
+#                                version (a restored prebuilt database). Discovery still
+#                                reads the file.
 #   --codeunit-range <range>   Codeunit IDs to test. Accepts:
 #                                "70000"                            single id
 #                                "70000..70010"                     AL range
@@ -48,6 +51,7 @@ AUTH="${BC_SERVER_USERNAME:-BCRUNNER}:${BC_SERVER_PASSWORD:-Admin123!}"
 COMPANY=""
 CODEUNIT_RANGE=""
 APP_FILE=""
+SKIP_PUBLISH=0
 TIMEOUT_MIN=30
 DISABLED_TESTS_DIR=""
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -63,6 +67,9 @@ Usage: run-tests.sh [options]
 
 Options:
   --app <path>               Test app file (auto-published + codeunit discovery)
+  --skip-publish             Do not publish --app; it is already installed in this
+                               version (a restored prebuilt database). Discovery still
+                               reads the file.
   --codeunit-range <range>   Codeunit IDs to test. Accepts:
                                "70000"                            single id
                                "70000..70010"                     AL range
@@ -110,6 +117,7 @@ while [[ $# -gt 0 ]]; do
     case $1 in
         -h|--help) show_help;;
         --app) APP_FILE="$2"; shift 2;;
+        --skip-publish) SKIP_PUBLISH=1; shift;;
         --codeunit-range) CODEUNIT_RANGE="$2"; shift 2;;
         --company) COMPANY="$2"; shift 2;;
         --base-url) BASE_URL="$2"; shift 2;;
@@ -276,7 +284,13 @@ else
 fi
 
 # === Publish Test App (if provided) ===
-if [ -n "$APP_FILE" ] && [ -f "$APP_FILE" ]; then
+# A fresh build of the same source is a new package (the compiler writes a new
+# package id into every .app), so BC does not answer "duplicate package" for it
+# but publishes it again (581 s for the corpus app). A caller that restored the
+# app from a prebuilt database passes --skip-publish.
+if [ -n "$APP_FILE" ] && [ -f "$APP_FILE" ] && [ "$SKIP_PUBLISH" = "1" ]; then
+    echo "Not publishing $(basename "$APP_FILE") (--skip-publish: already installed)"
+elif [ -n "$APP_FILE" ] && [ -f "$APP_FILE" ]; then
     echo -n "Publishing $(basename "$APP_FILE")... "
     if bc_publish_app "$APP_FILE" "$DEV_URL" "$AUTH"; then
         echo "OK"
