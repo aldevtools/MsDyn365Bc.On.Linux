@@ -847,7 +847,17 @@ def run_codeunits_via_hub(
 
     # Initial connection: exceptions propagate (no test has run yet — this
     # is the window where --transport auto may fall back to cli).
-    ws, hub = _hub_connect(hub_http_base, ws_base, auth_header, company)
+    # The first connection after a restored prebuilt database can take longer than one 15 s attempt (cold service tier); a
+    # failure here made --transport auto run every codeunit in its own session, which breaks suites that need one session.
+    for attempt in range(1, 4):
+        try:
+            ws, hub = _hub_connect(hub_http_base, ws_base, auth_header, company)
+            break
+        except (ConnectionError, OSError, TimeoutError) as ex:
+            if attempt == 3:
+                raise
+            print(f"    WARN: hub connection attempt {attempt} failed ({ex}); retrying in 20 s")
+            time.sleep(20)
 
     def reconnect() -> bool:
         """Close the dead connection and open a fresh one. Returns False
