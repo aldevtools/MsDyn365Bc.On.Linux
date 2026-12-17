@@ -504,6 +504,18 @@ on:
         required: false
         type: number
         default: 2048
+      nst_gc_heap_hard_limit_percent:
+        description: >-
+          Cap on the service tier's .NET GC heap, in percent of the machine's
+          memory (DOTNET_GCHeapHardLimitPercent, 1 to 100). Empty leaves it
+          unbounded. Set it when the kernel OOM-kills the NST while it
+          publishes a large app: on a 16 GB GitHub runner shared with SQL
+          Server, Server GC otherwise grows to about 12.8 GB and is killed
+          (docker OOMKilled=true, "Out of memory: Killed process (dotnet)").
+          With the cap the GC collects harder before it reaches the limit.
+        required: false
+        type: string
+        default: ""
       bc_linux_ref:
         description: "Git ref of aldevtools/MsDyn365Bc.On.Linux to check out for scripts (master, a tag, or a commit SHA)"
         required: false
@@ -705,6 +717,7 @@ jobs:
       # talking to, and they run in different steps.
       COMPOSE_PROJECT_NAME: ${{ inputs.instance_slot == 0 && 'bc-linux' || format('bc-linux-{0}', inputs.instance_slot) }}
       MSSQL_MEMORY_LIMIT_MB: ${{ inputs.sql_memory_limit_mb }}
+      DOTNET_GCHeapHardLimitPercent: ${{ inputs.nst_gc_heap_hard_limit_percent }}
 
     steps:
       # A self-hosted runner keeps its workspace between jobs. Without this, a

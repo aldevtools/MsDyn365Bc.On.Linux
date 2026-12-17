@@ -223,6 +223,11 @@ services:
       DOTNET_gcServer: ${DOTNET_gcServer:-}
       DOTNET_GCHeapCount: ${DOTNET_GCHeapCount:-}
       DOTNET_GCNoAffinitize: ${DOTNET_GCNoAffinitize:-}
+      # Upper bound on the NST's GC heap, as a percentage of the machine's memory. Unset
+      # means unbounded: Server GC then grows until the kernel OOM-kills the NST (a
+      # 16 GB GitHub runner, publishing a large app). Set through the workflow input
+      # nst_gc_heap_hard_limit_percent.
+      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GCHeapHardLimitPercent:-}
     volumes:
       - ${BC_ARTIFACTS_DIR:-bc-artifacts}:/bc/artifacts
       - bc-service:/bc/service
