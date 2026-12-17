@@ -28,5 +28,6 @@ version=$2
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 query="SET NOCOUNT ON; SELECT COUNT(*) FROM [Published Application] pa JOIN [NAV App Installed App] i ON i.[Package ID] = pa.[Package ID] WHERE LOWER(CONVERT(VARCHAR(36), pa.[ID])) = '$app_id' AND CONCAT(pa.[Version Major], '.', pa.[Version Minor], '.', pa.[Version Build], '.', pa.[Version Revision]) = '$version';"
-count=$(docker compose exec -T -e DB="${BC_DATABASE:-CRONUS}" -e Q="$query" sql bash -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -C -No -b -d "$DB" -h -1 -W -Q "$Q"' | head -1 | tr -d '[:space:]')
+# </dev/null: `exec -T` still forwards stdin, and the caller runs this inside `while read` over the app list.
+count=$(docker compose exec -T -e DB="${BC_DATABASE:-CRONUS}" -e Q="$query" sql bash -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$SA_PASSWORD" -C -No -b -d "$DB" -h -1 -W -Q "$Q"' </dev/null | head -1 | tr -d '[:space:]')
 [ "${count:-0}" != "0" ]
