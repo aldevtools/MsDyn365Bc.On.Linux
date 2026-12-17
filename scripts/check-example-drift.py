@@ -85,6 +85,10 @@ EXEMPT = {
         "only used internally by run-tests-hybrid.py's static AL-source "
         "scan (see that exemption above); not called directly by the "
         "reusable workflow either",
+    "scripts/app-installed-in-db.sh":
+        "checks the apps listed in skip_publish_app_ids against a restored "
+        "prebuilt database; the examples have no such input and publish "
+        "every app into a database they just created",
     "scripts/discover-bc-versions.py":
         "version discovery drives bc-linux's own matrix; a consumer "
         "pipeline targets one version it chooses itself",
