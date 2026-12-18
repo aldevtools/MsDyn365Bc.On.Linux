@@ -219,6 +219,23 @@ That reads like a symbol-staging problem and sends you into `.alpackages`
 and `stage-symbols.py`. It isn't: the app simply never installed.
 `scripts/publish-app.sh` now detects the FTS 422 and says so explicitly.
 
+**The standard Base Application needs it too.** It declares
+`OptimizeForTextSearch` itself (130 fields on BC 27, 147 on BC 28 and 29:
+Contact, Customer, Vendor, Item and others), so on the default stack you
+cannot copy a company or create a new one, with no app of your own
+installed. Building the new company's tables creates those indexes, and
+both `CopyCompany` and `Company.Insert(true)` fail with:
+
+```
+Text optimized index cannot be created/queried because the SQL Server
+Full-Text Search component is not installed. Please install the SQL
+Server Full-Text Search component and try again.
+```
+
+The web client shows only "Something went wrong" and an operation id. The
+server log has `Result = NavFullTextException` on the
+`CopyAllTablesInCompany` scope. The same fix applies.
+
 **Fix** — switch to the FTS-capable SQL image:
 
 ```bash
