@@ -698,11 +698,19 @@ def _hub_negotiate(hub_http_base: str, auth_header: str, timeout: float = 15.0) 
     return token
 
 
+# The first Initialize opens a session on a cold service tier. An attempt that is given up while the server still works on it
+# leaves that session's login behind: its login triggers have run and their rows are committed, so a retry shows the tests a
+# second login. Wait long enough that a slow server answers the first attempt.
+_FIRST_CONNECT_STEP_TIMEOUT = 180.0
+
+
 def _hub_connect(
-    hub_http_base: str, ws_base: str, auth_header: str, company: str | None
+    hub_http_base: str, ws_base: str, auth_header: str, company: str | None,
+    step_timeout: float = 15.0,
 ) -> tuple[_WebSocketClient, _SignalRHub]:
     """Negotiate, connect, SignalR-handshake, wait for HubConnected, then
     Initialize. Returns (ws, hub) ready for RunTests invocations.
+    step_timeout is the wait for HubConnected and, separately, for Initialize.
 
     The HubConnected wait mirrors the required-callback gate documented for
     DebuggerHub; TestRunnerHub follows the same HubBasedService base class.
@@ -714,7 +722,7 @@ def _hub_connect(
     hub = _SignalRHub(ws)
     try:
         hub.handshake()
-        connect_deadline = time.monotonic() + 15
+        connect_deadline = time.monotonic() + step_timeout
         while True:
             remaining = connect_deadline - time.monotonic()
             if remaining <= 0:
@@ -730,7 +738,7 @@ def _hub_connect(
         hub.invoke("Initialize", [company or "", "", 0], invocation_id="init")
         # Wait for the type-3 completion ack for "init" (or RuntimeInitialized,
         # whichever arrives — either confirms the server accepted the call).
-        init_deadline = time.monotonic() + 15
+        init_deadline = time.monotonic() + step_timeout
         while True:
             remaining = init_deadline - time.monotonic()
             if remaining <= 0:
@@ -851,7 +859,8 @@ def run_codeunits_via_hub(
     # failure here made --transport auto run every codeunit in its own session, which breaks suites that need one session.
     for attempt in range(1, 4):
         try:
-            ws, hub = _hub_connect(hub_http_base, ws_base, auth_header, company)
+            ws, hub = _hub_connect(
+                hub_http_base, ws_base, auth_header, company, step_timeout=_FIRST_CONNECT_STEP_TIMEOUT)
             break
         except (ConnectionError, OSError, TimeoutError) as ex:
             if attempt == 3:
