@@ -507,7 +507,7 @@ on:
       nst_gc_heap_hard_limit_percent:
         description: >-
           Cap on the service tier's .NET GC heap, in percent of the machine's
-          memory (DOTNET_GCHeapHardLimitPercent, 1 to 100). Empty leaves it
+          memory (a decimal number, 1 to 99). Empty leaves it
           unbounded. Set it when the kernel OOM-kills the NST while it
           publishes a large app: on a 16 GB GitHub runner shared with SQL
           Server, Server GC otherwise grows to about 12.8 GB and is killed
@@ -717,7 +717,6 @@ jobs:
       # talking to, and they run in different steps.
       COMPOSE_PROJECT_NAME: ${{ inputs.instance_slot == 0 && 'bc-linux' || format('bc-linux-{0}', inputs.instance_slot) }}
       MSSQL_MEMORY_LIMIT_MB: ${{ inputs.sql_memory_limit_mb }}
-      DOTNET_GCHeapHardLimitPercent: ${{ inputs.nst_gc_heap_hard_limit_percent }}
 
     steps:
       # A self-hosted runner keeps its workspace between jobs. Without this, a
@@ -749,6 +748,21 @@ jobs:
         env:
           PRE_COMPILE_SCRIPT: ${{ inputs.pre_compile_script }}
         run: bash -euo pipefail -c "$PRE_COMPILE_SCRIPT"
+
+      # .NET reads DOTNET_GCHeapHardLimitPercent as a hexadecimal number and
+      # silently ignores a value above 100: a decimal 65 is 0x65 = 101, no cap.
+      # docker-compose.yml passes the converted value to the NST only, so the
+      # AL compiler on the runner keeps its own heap.
+      - name: Set the NST heap cap
+        if: ${{ inputs.nst_gc_heap_hard_limit_percent != '' }}
+        env:
+          PERCENT: ${{ inputs.nst_gc_heap_hard_limit_percent }}
+        run: |
+          if ! [[ "$PERCENT" =~ ^[1-9][0-9]?$ ]]; then
+            echo "::error::nst_gc_heap_hard_limit_percent must be a whole number from 1 to 99, got '$PERCENT'"
+            exit 1
+          fi
+          printf 'BC_NST_GC_HEAP_HARD_LIMIT_PERCENT_HEX=0x%x\n' "$PERCENT" | tee -a "$GITHUB_ENV"
 
       - name: Initialize timing
         run: bash bc-linux/scripts/workflow-summary.sh init

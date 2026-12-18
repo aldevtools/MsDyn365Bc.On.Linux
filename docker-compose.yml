@@ -226,8 +226,9 @@ services:
       # Upper bound on the NST's GC heap, as a percentage of the machine's memory. Unset
       # means unbounded: Server GC then grows until the kernel OOM-kills the NST (a
       # 16 GB GitHub runner, publishing a large app). Set through the workflow input
-      # nst_gc_heap_hard_limit_percent.
-      DOTNET_GCHeapHardLimitPercent: ${DOTNET_GCHeapHardLimitPercent:-}
+      # nst_gc_heap_hard_limit_percent. The value is hexadecimal (0x41 = 65 percent); .NET
+      # silently ignores one above 100, such as a decimal 65 (= 0x65 = 101).
+      DOTNET_GCHeapHardLimitPercent: ${BC_NST_GC_HEAP_HARD_LIMIT_PERCENT_HEX:-}
     volumes:
       - ${BC_ARTIFACTS_DIR:-bc-artifacts}:/bc/artifacts
       - bc-service:/bc/service
