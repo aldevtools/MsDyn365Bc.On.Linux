@@ -31,10 +31,10 @@ namespace System.Drawing
         // synthesized from dimensions). Image.FromStream throws when this is false,
         // matching Windows GDI+ — see FromStream.
         internal bool LooksLikeImage = true;
-        // True only for an image read from a JPEG stream (issue #240). GDI+ reports such an
-        // image's RawFormat as Jpeg, and saving it as JPEG copies the compressed data. An
-        // image built from another Image is a memory bitmap on Windows, so it stays false.
-        internal bool IsJpegSource;
+        // Set only for an image read from a JPEG, GIF or BMP stream (issue #240). GDI+ reports
+        // such an image's RawFormat as the format of the stream. An image built from another
+        // Image is a memory bitmap on Windows, so it stays null.
+        internal Drawing.Imaging.ImageFormat? SourceFormat;
 
         public virtual int Width => StubWidth;
         public virtual int Height => StubHeight;
@@ -42,12 +42,10 @@ namespace System.Drawing
         public float VerticalResolution => 96f;
         public Guid[] FrameDimensionsList => Array.Empty<Guid>();
         public int[] PropertyIdList => Array.Empty<int>();
-        // Only JPEG is reported as itself (issue #240): BC 27/28 store a Media's Mime Type from
-        // RawFormat and re-encode to PNG when it has no encoder for it. Other formats still
-        // report PNG, as before; their Windows results have not been measured.
-        public Drawing.Imaging.ImageFormat RawFormat => IsJpegSource
-            ? Drawing.Imaging.ImageFormat.Jpeg
-            : Drawing.Imaging.ImageFormat.Png;
+        // BC 27/28 take a Media's Mime Type from RawFormat and re-encode to PNG when it has no
+        // encoder for it (issue #240). Windows 27.5 and 28.5 give image/jpeg, image/gif and
+        // image/bmp. Other formats report PNG; their Windows results have not been measured.
+        public Drawing.Imaging.ImageFormat RawFormat => SourceFormat ?? Drawing.Imaging.ImageFormat.Png;
 
         public int GetFrameCount(Drawing.Imaging.FrameDimension dimension) => 0;
         public void SelectActiveFrame(Drawing.Imaging.FrameDimension dimension, int frameIndex) { }
@@ -129,8 +127,7 @@ namespace System.Drawing
                 stream.CopyTo(ms);
                 SourceBytes = ms.ToArray();
                 LooksLikeImage = StubImageWriter.HasImageSignature(SourceBytes);
-                IsJpegSource = LooksLikeImage && SourceBytes.Length > 2
-                               && SourceBytes[0] == 0xFF && SourceBytes[1] == 0xD8;
+                SourceFormat = LooksLikeImage ? StubImageWriter.SniffRawFormat(SourceBytes) : null;
                 var (w, h) = StubImageWriter.SniffDimensions(SourceBytes);
                 StubWidth = w;
                 StubHeight = h;
@@ -662,11 +659,22 @@ namespace System.Drawing
         internal static void Write(Stream stream, Image image, Guid formatGuid)
         {
             var src = image?.SourceBytes;
-            if (src != null && src.Length > 0 && image!.IsJpegSource && (formatGuid == JpegGuid || formatGuid == ExifGuid))
+            if (src != null && src.Length > 0 && image!.SourceFormat is { } source)
             {
-                var copy = GdiPlusJpeg.CopyUnchanged(src);
-                stream.Write(copy, 0, copy.Length);
-                return;
+                var isJpeg = source.Guid == JpegGuid;
+                if (isJpeg && (formatGuid == JpegGuid || formatGuid == ExifGuid))
+                {
+                    var copy = GdiPlusJpeg.CopyUnchanged(src);
+                    stream.Write(copy, 0, copy.Length);
+                    return;
+                }
+                // GIF to GIF and BMP to BMP: keep the source bytes. Skia cannot encode either, and
+                // the bytes GDI+ writes here have not been measured.
+                if (!isJpeg && formatGuid == source.Guid)
+                {
+                    stream.Write(src, 0, src.Length);
+                    return;
+                }
             }
             if (src != null && src.Length > 0)
             {
@@ -705,6 +713,14 @@ namespace System.Drawing
              && d.Length > 43 && d[40] == 0x20 && d[41] == 0x45 && d[42] == 0x4D && d[43] == 0x46) return true; // EMF
             if (d[0] == 0xD7 && d[1] == 0xCD && d[2] == 0xC6 && d[3] == 0x9A) return true;       // WMF (placeable)
             return false;
+        }
+
+        internal static Drawing.Imaging.ImageFormat? SniffRawFormat(byte[] d)
+        {
+            if (d.Length > 2 && d[0] == 0xFF && d[1] == 0xD8) return Drawing.Imaging.ImageFormat.Jpeg;
+            if (d.Length > 5 && d[0] == 'G' && d[1] == 'I' && d[2] == 'F' && d[3] == '8') return Drawing.Imaging.ImageFormat.Gif;
+            if (d.Length > 2 && d[0] == 'B' && d[1] == 'M') return Drawing.Imaging.ImageFormat.Bmp;
+            return null;
         }
 
         internal static (int, int) SniffDimensions(byte[] d)
