@@ -346,6 +346,22 @@ on:
         required: false
         type: number
         default: 0
+      compiled_app_cache:
+        description: >-
+          Opt-in. Reuse the .app of an app dir from an earlier run when
+          nothing that goes into its compile changed: its files, the compiler,
+          the staged symbols, the compiler flags and the apps of this run it
+          depends on (scripts/compiled-app-cache.py has the exact rule). The
+          apps live in the repository's GitHub Actions cache.
+          "restore": use the cache, never write it. "save": use it and write
+          it back. A cache written on the default branch can be read by every
+          pull request, so use "save" there and "restore" in pull requests.
+          An app that gets analyzers is always compiled. A reused app prints no
+          compiler warnings. No effect together with workspace_compile.
+          Blank (default): every app is compiled, as before.
+        required: false
+        type: string
+        default: ""
       workspace_compile:
         description: >-
           Opt-in. Compile with `altool workspace compile` instead of one `alc`
@@ -807,7 +823,7 @@ jobs:
       # its database-in/ or database/ backup (0.5 GB and more) would stay on
       # disk or be restored in place of a missing one.
       - name: Clear the previous job's files
-        run: rm -rf extra-symbols symbols build compile-logs bc-logs artifact-staging database-in database
+        run: rm -rf extra-symbols symbols build compiled-app-cache compile-logs bc-logs artifact-staging database-in database
 
       # ─── Phase 1: cheap parallel-friendly checkouts ──────────────────
       - name: Checkout your repo
@@ -1338,8 +1354,20 @@ jobs:
           PYEOF
           done <<< "$APP_DIRS"$'\n'"$TEST_APP_DIRS"
 
+      # The key names the run, so it never matches: restore-keys takes the newest cache of this BC version. Which of its apps
+      # are used is decided per app, by content (scripts/compiled-app-cache.py).
+      - name: Restore the compiled apps of earlier runs
+        if: ${{ inputs.compiled_app_cache != '' && !inputs.workspace_compile }}
+        uses: actions/cache/restore@v4
+        with:
+          path: compiled-app-cache
+          key: compiled-apps-v1-${{ inputs.bc_version }}-run-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: compiled-apps-v1-${{ inputs.bc_version }}-
+
       - name: Compile AL apps (no publish yet)
         env:
+          COMPILED_APP_CACHE: ${{ inputs.compiled_app_cache }}
+          EXTRA_SYMBOLS_ARTIFACT_NAME: ${{ inputs.extra_symbols_artifact_name }}
           APP_DIRS: ${{ inputs.app_dirs }}
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
           ENABLE_CODE_COP: ${{ inputs.enable_code_cop }}
@@ -1456,10 +1484,23 @@ jobs:
             shift
             [ -f "$src/app.json" ] || { echo "skip $src (no app.json)" >&2; return 0; }
             mkdir -p "$src/.alpackages"
-            cp symbols/*.app "$src/.alpackages/" 2>/dev/null || true
             local out
             out="$(pwd)/build/$(app_artifact_name "$d" "${ALL_APP_DIRS[@]}").app"
             mkdir -p build
+            # Before the staged symbols are copied in: the key reads the
+            # packages the consumer committed in .alpackages.
+            local cached="skip" no_reuse=()
+            if [ -n "$COMPILED_APP_CACHE" ]; then
+              [ "$#" -gt 0 ] && no_reuse=(--no-reuse)
+              cached=$(python3 bc-linux/scripts/compiled-app-cache.py get --cache compiled-app-cache \
+                --app-dir "$src" --dir-name "$d" --symbols symbols --build build --tool-dir "$AL_TOOL_DIR" \
+                --out "$out" "${no_reuse[@]}" -- "${PP_FLAG[@]}") || return 1
+              if [ "$cached" = "hit" ]; then
+                echo ">>> Reusing $out (nothing that goes into its compile changed)"
+                return 0
+              fi
+            fi
+            cp symbols/*.app "$src/.alpackages/" 2>/dev/null || true
             echo ">>> Compiling $src → $out"
             # Remaining args ($@) are the analyzer flag fragments — may be empty.
             # When analyzers are configured, capture output so we can grep
@@ -1485,7 +1526,10 @@ jobs:
               fi
               rm -f "$tmplog"
             else
-              AL compile "/project:$src" "/packagecachepath:$src/.alpackages" "/out:$out" "${PP_FLAG[@]}"
+              AL compile "/project:$src" "/packagecachepath:$src/.alpackages" "/out:$out" "${PP_FLAG[@]}" || return $?
+            fi
+            if [ "$cached" = "miss" ]; then
+              python3 bc-linux/scripts/compiled-app-cache.py put --cache compiled-app-cache --dir-name "$d" --out "$out"
             fi
           }
 
@@ -1586,6 +1630,20 @@ jobs:
           done <<< "$TEST_APP_DIRS"
 
           bash bc-linux/scripts/workflow-summary.sh end COMPILE
+
+      # Only the entries this run used are kept, so the cache does not grow. No output: the run added nothing.
+      - name: Key of the compiled apps
+        id: compiled-apps
+        if: ${{ inputs.compiled_app_cache == 'save' && !inputs.workspace_compile }}
+        run: echo "key=$(python3 bc-linux/scripts/compiled-app-cache.py save-key --cache compiled-app-cache)" >> "$GITHUB_OUTPUT"
+
+      - name: Save the compiled apps
+        if: ${{ steps.compiled-apps.outputs.key != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: compiled-app-cache
+          key: compiled-apps-v1-${{ inputs.bc_version }}-${{ steps.compiled-apps.outputs.key }}
 
       # Staged right after compile (before publish/test) so the compiled
       # apps are available for upload even if a later step fails. Skipped
