@@ -361,6 +361,7 @@ jobs:
       # exactly the regression gate that check exists for, so opt in here
       # on every supported version.
       verify_authentication: true
+      compiled_app_cache: save  # TEMPORARY: proves save and restore, removed before merge
 
   # ─── Preview matrix: NON-BLOCKING insider legs ──────────────────────────
   #     The next BC major and the next minor, discovered from Microsoft's
