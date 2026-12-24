@@ -44,6 +44,8 @@ def _parse_navx_manifest(xml: str) -> dict:
         "publisher": xml_attr(xml, "Publisher") or "",
         "version": xml_attr(xml, "Version") or "0.0.0.0",
         "dependencies": [],
+        # the implicit dependency on the Application app
+        "application": bool(xml_attr(xml, "Application")),
     }
     for m in re.finditer(
         r"<Dependency[^>]*?/>|<Dependency[^>]*?>.*?</Dependency>",
@@ -148,6 +150,7 @@ def read_app_info(app_path: str) -> dict | None:
                         for d in data.get("dependencies", [])
                         if (d.get("id") or d.get("appId"))
                     ],
+                    "application": bool(data.get("application")),
                     "has_symbols": SYMBOLS in names,
                     "path": app_path,
                 }

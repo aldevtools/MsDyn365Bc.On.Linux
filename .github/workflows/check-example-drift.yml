@@ -71,6 +71,8 @@ jobs:
         run: python3 scripts/test-junit-report.py
       - name: Workspace compile builds every wave before the next
         run: python3 scripts/test-compile-workspace.py
+      - name: Unit tests for compiled-app-cache
+        run: python3 scripts/test-compiled-app-cache.py
 
       - name: Codeunit id batching is total
         run: python3 scripts/chunk-codeunit-ids.py --self-test
