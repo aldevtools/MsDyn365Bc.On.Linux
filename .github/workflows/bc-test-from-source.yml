@@ -357,8 +357,14 @@ on:
           it back. A cache written on the default branch can be read by every
           pull request, so use "save" there and "restore" in pull requests.
           An app that gets analyzers is always compiled. A reused app prints no
-          compiler warnings. No effect together with workspace_compile.
-          Blank (default): every app is compiled, as before.
+          compiler warnings. An error of the cache turns it off for the rest
+          of the job with a warning. With app_version_build or
+          app_version_revision set anew on every run, app.json changes every
+          run and nothing is reused. Do not use "save" in runs that build pull
+          request code under pull_request_target, workflow_run or
+          issue_comment (nothing is written there). Jobs that compile
+          different app lists keep separate caches. No effect together with
+          workspace_compile. Blank (default): every app is compiled, as before.
         required: false
         type: string
         default: ""
@@ -1354,15 +1360,43 @@ jobs:
           PYEOF
           done <<< "$APP_DIRS"$'\n'"$TEST_APP_DIRS"
 
-      # The key names the run, so it never matches: restore-keys takes the newest cache of this BC version. Which of its apps
-      # are used is decided per app, by content (scripts/compiled-app-cache.py).
-      - name: Restore the compiled apps of earlier runs
+      - name: Check the compiled app cache input
+        if: ${{ inputs.compiled_app_cache != '' }}
+        env:
+          COMPILED_APP_CACHE: ${{ inputs.compiled_app_cache }}
+        run: |
+          case "$COMPILED_APP_CACHE" in
+            ''|restore|save) ;;
+            *) echo "ERROR: compiled_app_cache is '$COMPILED_APP_CACHE'; use restore, save or nothing" >&2; exit 1 ;;
+          esac
+
+      # One cache per BC version and kind of job (app lists, country, symbols, probing paths).
+      - name: Name the compiled app cache
+        id: compiled-names
         if: ${{ inputs.compiled_app_cache != '' && !inputs.workspace_compile }}
+        continue-on-error: true
+        env:
+          APP_DIRS: ${{ inputs.app_dirs }}
+          TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
+          BC_COUNTRY: ${{ inputs.bc_country }}
+          PREPROCESSOR_SYMBOLS: ${{ inputs.preprocessor_symbols }}
+          ASSEMBLY_PROBING_PATHS: ${{ inputs.assembly_probing_paths }}
+          EXTRA_SYMBOLS_ARTIFACT_NAME: ${{ inputs.extra_symbols_artifact_name }}
+        run: python3 bc-linux/scripts/compiled-app-cache.py names --bc-version "${{ inputs.bc_version }}" >> "$GITHUB_OUTPUT"
+
+      # The primary key names this run, so it never matches: restore-keys takes the newest cache of this kind of job, else the
+      # newest of this BC version. Which of its apps are used is decided per app, by content (scripts/compiled-app-cache.py).
+      - name: Restore the compiled apps of earlier runs
+        id: compiled-restore
+        if: ${{ steps.compiled-names.outputs.prefix != '' }}
+        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: compiled-app-cache
-          key: compiled-apps-v1-${{ inputs.bc_version }}-run-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: compiled-apps-v1-${{ inputs.bc_version }}-
+          key: ${{ steps.compiled-names.outputs.prefix }}restore-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.compiled-names.outputs.prefix }}
+            ${{ steps.compiled-names.outputs.any }}
 
       - name: Compile AL apps (no publish yet)
         env:
@@ -1477,6 +1511,14 @@ jobs:
             printf '  %s\n' "${PROBE_DIRS[@]}"
           fi
 
+          # Any doubt about the cache: compile as if there were none, for the rest of the job, and save nothing. Without the
+          # key of one app, the apps that depend on it would get keys that do not cover it.
+          disable_app_cache() {
+            echo "::warning::compiled app cache: $1; every app is compiled from here on and nothing is saved"
+            COMPILED_APP_CACHE=""
+            echo "COMPILED_APP_CACHE_OFF=true" >> "$GITHUB_ENV"
+          }
+
           # Takes the dir as the consumer listed it, so the file name matches
           # the one publish and test derive from the same dir.
           compile_dir() {
@@ -1490,15 +1532,19 @@ jobs:
             # Before the staged symbols are copied in: the key reads the
             # packages the consumer committed in .alpackages.
             local cached="skip" no_reuse=()
+            local compile=(AL compile "/project:$src" "/packagecachepath:$src/.alpackages" "/out:$out" "${PP_FLAG[@]}" "$@")
             if [ -n "$COMPILED_APP_CACHE" ]; then
               [ "$#" -gt 0 ] && no_reuse=(--no-reuse)
               cached=$(python3 bc-linux/scripts/compiled-app-cache.py get --cache compiled-app-cache \
                 --app-dir "$src" --dir-name "$d" --symbols symbols --build build --tool-dir "$AL_TOOL_DIR" \
-                --out "$out" "${no_reuse[@]}" -- "${PP_FLAG[@]}") || return 1
-              if [ "$cached" = "hit" ]; then
-                echo ">>> Reusing $out (nothing that goes into its compile changed)"
-                return 0
-              fi
+                --out "$out" "${no_reuse[@]}" -- "${compile[@]}") || cached="failed"
+              case "$cached" in
+                hit)
+                  echo ">>> Reusing $out (nothing that goes into its compile changed)"
+                  return 0 ;;
+                miss|skip) ;;
+                *) disable_app_cache "the script failed for $src" ;;
+              esac
             fi
             cp symbols/*.app "$src/.alpackages/" 2>/dev/null || true
             echo ">>> Compiling $src → $out"
@@ -1510,7 +1556,7 @@ jobs:
             if [ "$#" -gt 0 ]; then
               local tmplog rc
               tmplog=$(mktemp)
-              AL compile "/project:$src" "/packagecachepath:$src/.alpackages" "/out:$out" "${PP_FLAG[@]}" "$@" 2>&1 | tee "$tmplog"
+              "${compile[@]}" 2>&1 | tee "$tmplog"
               # tee always exits 0; capture AL compile's real exit code.
               rc=${PIPESTATUS[0]}
               if [ "$rc" -ne 0 ]; then
@@ -1526,10 +1572,11 @@ jobs:
               fi
               rm -f "$tmplog"
             else
-              AL compile "/project:$src" "/packagecachepath:$src/.alpackages" "/out:$out" "${PP_FLAG[@]}" || return $?
+              "${compile[@]}" || return $?
             fi
             if [ "$cached" = "miss" ]; then
-              python3 bc-linux/scripts/compiled-app-cache.py put --cache compiled-app-cache --dir-name "$d" --out "$out"
+              python3 bc-linux/scripts/compiled-app-cache.py put --cache compiled-app-cache --dir-name "$d" --out "$out" ||
+                disable_app_cache "the compiled app of $src could not be stored"
             fi
           }
 
@@ -1631,11 +1678,18 @@ jobs:
 
           bash bc-linux/scripts/workflow-summary.sh end COMPILE
 
-      # Only the entries this run used are kept, so the cache does not grow. No output: the run added nothing.
+      # Only the entries this run used are kept, so the cache does not grow. No output: nothing new to save. These triggers can
+      # run pull request code while writing into the default branch's caches, so nothing is written there.
       - name: Key of the compiled apps
         id: compiled-apps
-        if: ${{ inputs.compiled_app_cache == 'save' && !inputs.workspace_compile }}
-        run: echo "key=$(python3 bc-linux/scripts/compiled-app-cache.py save-key --cache compiled-app-cache)" >> "$GITHUB_OUTPUT"
+        if: ${{ inputs.compiled_app_cache == 'save' && steps.compiled-names.outputs.prefix != '' && env.COMPILED_APP_CACHE_OFF != 'true' && github.event_name != 'pull_request_target' && github.event_name != 'workflow_run' && github.event_name != 'issue_comment' }}
+        continue-on-error: true
+        env:
+          PREFIX: ${{ steps.compiled-names.outputs.prefix }}
+          MATCHED: ${{ steps.compiled-restore.outputs.cache-matched-key }}
+        run: |
+          key=$(python3 bc-linux/scripts/compiled-app-cache.py save-key --cache compiled-app-cache --prefix "$PREFIX" --matched "$MATCHED")
+          echo "key=$key" >> "$GITHUB_OUTPUT"
 
       - name: Save the compiled apps
         if: ${{ steps.compiled-apps.outputs.key != '' }}
@@ -1643,7 +1697,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: compiled-app-cache
-          key: compiled-apps-v1-${{ inputs.bc_version }}-${{ steps.compiled-apps.outputs.key }}
+          key: ${{ steps.compiled-names.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.compiled-apps.outputs.key }}
 
       # Staged right after compile (before publish/test) so the compiled
       # apps are available for upload even if a later step fails. Skipped
