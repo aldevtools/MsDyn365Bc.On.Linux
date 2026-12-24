@@ -1028,6 +1028,7 @@ jobs:
           path: compiled-app-cache
 
       - name: Check the compiled apps of the earlier job
+        id: compiled-in
         if: ${{ inputs.compiled_apps_artifact != '' && !inputs.workspace_compile }}
         env:
           OUTCOME: ${{ steps.compiled-download.outcome }}
@@ -1039,6 +1040,7 @@ jobs:
           fi
           if [ "$n" -gt 0 ]; then
             echo "compiled apps: artifact $ARTIFACT holds $n apps"
+            echo "received=$ARTIFACT" >> "$GITHUB_OUTPUT"
           else
             rm -rf compiled-app-cache
             echo "::warning::compiled apps: artifact $ARTIFACT could not be used (download: $OUTCOME); this job compiles every app itself"
@@ -1453,6 +1455,7 @@ jobs:
         env:
           # The hand-over between jobs uses the same keys and folder as the cache; without a cache input nothing is saved.
           COMPILED_APP_CACHE: ${{ inputs.compiled_app_cache || ((inputs.compiled_apps_artifact != '' || inputs.upload_compiled_apps) && 'restore') || '' }}
+          COMPILED_APPS_RECEIVED: ${{ steps.compiled-in.outputs.received }}
           EXTRA_SYMBOLS_ARTIFACT_NAME: ${{ inputs.extra_symbols_artifact_name }}
           APP_DIRS: ${{ inputs.app_dirs }}
           TEST_APP_DIRS: ${{ inputs.test_app_dirs }}
@@ -1572,7 +1575,7 @@ jobs:
           }
 
           report_compiled_apps() {
-            [ -z "$COMPILED_APP_CACHE" ] || python3 bc-linux/scripts/compiled-app-cache.py report --cache compiled-app-cache || true
+            [ -z "$COMPILED_APP_CACHE" ] || python3 bc-linux/scripts/compiled-app-cache.py report --cache compiled-app-cache --artifact "$COMPILED_APPS_RECEIVED" || true
           }
 
           # Takes the dir as the consumer listed it, so the file name matches

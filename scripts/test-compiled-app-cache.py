@@ -9,6 +9,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -383,6 +384,18 @@ class Workflow(unittest.TestCase):
         self.assertEqual(out.count('>>> Reusing'), 2)
         self.assertIn('compiled apps: 2 reused, 0 compiled', out)
 
+    def test_an_artifact_that_fits_no_app_is_a_warning(self):
+        warning = '::warning::compiled apps: no app of artifact compiled-apps-base fits this job'
+        with mock.patch.dict(os.environ, COMPILED_APPS_RECEIVED='compiled-apps-base'):
+            self.assertIn(warning, self.compile_step())  # nothing in the folder fits: both compile
+            os.remove(self.p('compiled-app-cache/state.json'))  # the next job
+            shutil.rmtree(self.p('project/a/.alpackages'))  # a fresh checkout
+            shutil.rmtree(self.p('project/b/.alpackages'))
+            self.assertNotIn('::warning::', self.compile_step())  # everything reused
+        self.assertIn('received=compiled-apps-base', self.receive('success'))
+        self.assertIn('COMPILED_APPS_RECEIVED: ${{ steps.compiled-in.outputs.received }}\n',
+                      step('Compile AL apps (no publish yet)'))
+
     def test_a_job_without_the_artifact_compiles(self):
         for outcome, before in (('failure', False), ('success', False), ('success', True)):
             shutil.rmtree(self.p('compiled-app-cache'), ignore_errors=True)
@@ -391,6 +404,7 @@ class Workflow(unittest.TestCase):
             out = self.receive(outcome)
             self.assertIn('::warning::compiled apps: artifact compiled-apps-base', out)
             self.assertFalse(os.path.exists(self.p('compiled-app-cache')))
+            self.assertNotIn('received=', out)
         out = self.compile_step()
         self.assertEqual(out.count('>>> Compiling'), 2)
         self.assertIn('compiled apps: 0 reused, 2 compiled (a, b)', out)

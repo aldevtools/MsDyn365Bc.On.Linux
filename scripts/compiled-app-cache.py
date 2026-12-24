@@ -327,6 +327,8 @@ def report(args):
     compiled = [a['dir'] for a in apps if not a.get('reused')]
     print('compiled apps: %d reused, %d compiled%s' % (len(apps) - len(compiled), len(compiled),
                                                        ' (%s)' % ', '.join(compiled) if compiled else ''))
+    if args.artifact and compiled and len(compiled) == len(apps):
+        print('::warning::compiled apps: no app of artifact %s fits this job; it compiled every app' % args.artifact)
 
 
 def main(argv=None):
@@ -351,6 +353,7 @@ def main(argv=None):
     k.add_argument('--matched', default='')
     for name in ('receive', 'report'):
         sub.add_parser(name).add_argument('--cache', required=True)
+    sub.choices['report'].add_argument('--artifact', default='')
     args = p.parse_args(argv)
     args.flags = flags
     {'names': names, 'get': get, 'put': put, 'save-key': save_key, 'receive': receive, 'report': report}[args.command](args)
