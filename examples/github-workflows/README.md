@@ -64,6 +64,7 @@ reproducible CI runs swap it for a release tag once one exists
 | `workspace_compile_max_cpu` | no | `0` | With `workspace_compile`: compiler processes per wave (`--maxcpucount`). `0` = number of processors. |
 | `runtime_version` | no | `""` (no rewrite) | Opt-in rewrite of `app.json` `runtime` before compile. Blank (default): your declared runtime is respected as-is. `auto`: derive from bc_version (BC 27 → `16.0`, BC 28 → `17.0`). Explicit value: patch to exactly that. |
 | `runner_image` | no | public ghcr.io tag | Override the bc-runner image |
+| `swap_size_gb` | no | `16` | GitHub-hosted Linux runners only: swap is added before the compile until the machine has this many GB in total (less when the disk is too full). Protects large compiles from "The hosted runner lost communication with the server". `0` = add no swap. |
 | `bc_linux_ref` | no | `master` | Git ref of `MsDyn365Bc.On.Linux` to check out for scripts |
 | `timeout_minutes` | no | `45` | Job timeout |
 | `enable_code_cop` | no | `false` | Enable Microsoft CodeCop |

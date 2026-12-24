@@ -611,6 +611,17 @@ on:
         required: false
         type: string
         default: "4g"
+      swap_size_gb:
+        description: >-
+          GitHub-hosted Linux runners only: before the compile, add swap until
+          the machine has this many GB in total (less when the disk is too
+          full). A large app compiles next to the starting BC and SQL Server
+          containers and can use all 16 GB of a standard runner, which ends the
+          job with "The hosted runner lost communication with the server".
+          0 = add no swap. Self-hosted runners are never changed.
+        required: false
+        type: number
+        default: 16
       bc_linux_ref:
         description: "Git ref of aldevtools/MsDyn365Bc.On.Linux to check out for scripts (master, a tag, or a commit SHA)"
         required: false
@@ -1409,6 +1420,15 @@ jobs:
             ${{ steps.compiled-names.outputs.prefix }}
             ${{ steps.compiled-names.outputs.any }}
 
+      - name: Add swap space
+        if: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' }}
+        continue-on-error: true
+        env:
+          SWAP_SIZE_GB: ${{ inputs.swap_size_gb }}
+        run: |
+          # An older bc_linux_ref has no such script.
+          [ ! -f bc-linux/scripts/add-swap.sh ] || bash bc-linux/scripts/add-swap.sh "$SWAP_SIZE_GB"
+
       - name: Compile AL apps (no publish yet)
         env:
           COMPILED_APP_CACHE: ${{ inputs.compiled_app_cache }}
@@ -1433,6 +1453,14 @@ jobs:
           . bc-linux/scripts/app-artifact-name.sh
           mapfile -t ALL_APP_DIRS <<< "$APP_DIRS"$'\n'"$TEST_APP_DIRS"
           bash bc-linux/scripts/workflow-summary.sh begin COMPILE "Compile AL apps"
+
+          # Prints free memory before and after the compile and the peak size of
+          # the compiler, also when the compile fails.
+          if [ -f bc-linux/scripts/compile-memory.py ]; then
+            python3 bc-linux/scripts/compile-memory.py &
+            MEMORY_PID=$!
+            trap 'kill "$MEMORY_PID" 2>/dev/null && wait "$MEMORY_PID" || true' EXIT
+          fi
 
           # ─── Resolve analyzer flags via the helper ─────────────────────
           # Build the helper invocation only when SOMETHING is configured.
