@@ -329,9 +329,9 @@ class Workflow(unittest.TestCase):
 
     def compile_step(self):
         functions = ''.join(textwrap.dedent(m.group(0)) for m in
-                            re.finditer(r'^ {10}(disable_app_cache|compile_dir)\(\) \{\n.*?^ {10}\}\n', workflow(), re.M | re.S))
+                            re.finditer(r'^ {10}(disable_app_cache|compile_dir|report_compiled_apps)\(\) \{\n.*?^ {10}\}\n', workflow(), re.M | re.S))
         shell = ('set -eo pipefail\napp_artifact_name() { echo "$1"; }\nALL_APP_DIRS=(a b)\nPP_FLAG=()\n' + functions +
-                 'compile_dir a\ncompile_dir b\necho "cache=$COMPILED_APP_CACHE"\n')
+                 'compile_dir a\ncompile_dir b\nreport_compiled_apps\necho "cache=$COMPILED_APP_CACHE"\n')
         shutil.rmtree(self.p('build'), ignore_errors=True)
         env = dict(os.environ, PATH=self.p('bin') + os.pathsep + os.environ['PATH'], COMPILED_APP_CACHE='save',
                    AL_TOOL_DIR=self.p('tool'), GITHUB_ENV=self.p('github_env'), EXTRA_SYMBOLS_ARTIFACT_NAME='')
@@ -369,6 +369,61 @@ class Workflow(unittest.TestCase):
         write(self.p('bc-linux/scripts/compiled-app-cache.py'),
               'import sys\nif sys.argv[1] == "put":\n    sys.exit("disk full")\nprint("miss")\n')
         self.assert_off(self.compile_step())
+
+    def test_the_apps_of_an_earlier_job_are_reused_and_its_state_is_not(self):
+        self.compile_step()
+        write(self.p('compiled-app-cache/state.json'), '{"fixed": {"tool": "of another machine"}, "apps": [], "added": false}')
+        write(self.p('compiled-app-cache/note.txt'), 'no entry')
+        shutil.rmtree(self.p('project/a/.alpackages'))
+        shutil.rmtree(self.p('project/b/.alpackages'))
+        out = self.receive('success')
+        self.assertIn('ready=true', out)
+        self.assertEqual([f for f in os.listdir(self.p('compiled-app-cache')) if not f.endswith('.app')], [])
+        out = self.compile_step()
+        self.assertEqual(out.count('>>> Reusing'), 2)
+        self.assertIn('compiled apps: 2 reused, 0 compiled', out)
+
+    def test_a_job_without_the_artifact_compiles(self):
+        for outcome, before in (('failure', False), ('success', False), ('success', True)):
+            shutil.rmtree(self.p('compiled-app-cache'), ignore_errors=True)
+            if before:  # a download that left something else
+                write(self.p('compiled-app-cache/state.json'), '{}')
+            out = self.receive(outcome)
+            self.assertIn('::warning::compiled apps: artifact compiled-apps-base', out)
+            self.assertNotIn('ready=true', out)
+            self.assertFalse(os.path.exists(self.p('compiled-app-cache')))
+        out = self.compile_step()
+        self.assertEqual(out.count('>>> Compiling'), 2)
+        self.assertIn('compiled apps: 0 reused, 2 compiled (a, b)', out)
+
+    def receive(self, outcome):
+        run = textwrap.dedent(step('Check the compiled apps of the earlier job').split('run: |\n', 1)[1])
+        write(self.p('github_output'), '')
+        env = dict(os.environ, OUTCOME=outcome, ARTIFACT='compiled-apps-base', GITHUB_OUTPUT=self.p('github_output'))
+        r = subprocess.run(['bash', '-ec', run], cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(self.p('github_output')) as f:
+            return r.stdout + f.read()
+
+    def test_bc_starts_once_and_after_the_compile_only_when_the_job_has_to_compile(self):
+        text = workflow()
+        early, late = step('Start BC on Linux (background)'), step('Start BC on Linux (after the compile)')
+        self.assertIn("if: ${{ !inputs.start_bc_after_compile || steps.compiled-in.outputs.ready == 'true' }}", early)
+        self.assertIn("if: ${{ inputs.start_bc_after_compile && steps.compiled-in.outputs.ready != 'true' }}", late)
+        self.assertEqual(early.split('working-directory')[1], late.split('working-directory')[1])
+        order = [text.index('- name: ' + n) for n in (
+            'Check the compiled apps of the earlier job', 'Start BC on Linux (background)', 'Compile AL apps (no publish yet)',
+            'Start BC on Linux (after the compile)', 'Wait for BC healthy')]
+        self.assertEqual(order, sorted(order))
+
+    def test_the_hand_over_steps_cannot_fail_the_run(self):
+        for name in ('Download the compiled apps of an earlier job', 'Upload the compiled apps for later jobs'):
+            self.assertIn('continue-on-error: true', step(name), name)
+        upload = step('Upload the compiled apps for later jobs')
+        self.assertIn("env.COMPILED_APP_CACHE_OFF != 'true'", upload)
+        self.assertIn('path: compiled-app-cache/*.app\n', upload)  # never state.json: it describes one job
+        for name in ('compiled_apps_artifact', 'upload_compiled_apps'):  # each input alone turns the keys on
+            self.assertIn('inputs.' + name, re.search(r'COMPILED_APP_CACHE: .*', step('Compile AL apps (no publish yet)')).group(0))
 
     def test_an_unknown_input_value_fails(self):
         run = textwrap.dedent(step('Check the compiled app cache input').split('run: |\n', 1)[1])

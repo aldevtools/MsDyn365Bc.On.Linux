@@ -6,6 +6,8 @@
                                    --tool-dir DIR --out build/X.app [--no-reuse] [-- COMPILE COMMAND...]
     compiled-app-cache.py put      --cache DIR --dir-name D --out build/X.app
     compiled-app-cache.py save-key --cache DIR [--prefix P --matched KEY]
+    compiled-app-cache.py receive  --cache DIR
+    compiled-app-cache.py report   --cache DIR
 
 Used by the compile step of bc-test-from-source.yml (input compiled_app_cache). DIR holds KEY-CONTENT.app files (CONTENT is the
 hash of the file, so a truncated entry is a miss) and state.json, which describes this run only. `get` prints "hit" (the .app is
@@ -28,6 +30,9 @@ never stored, and neither is an app that depends on one. In doubt the app is com
 names prints "prefix=" (this kind of job and BC version) and "any=" (this BC version): the caller restores by the first, then by
 the second. save-key deletes the entries this run did not use and prints the key of what is left. It prints nothing when the run
 added no entry, unless the restored cache (--matched) belongs to another kind of job.
+receive is for a DIR that an earlier job of the run filled (input compiled_apps_artifact): it keeps the entries, deletes anything
+else (a state.json holds hashes of the other machine) and prints how many entries there are. report prints one line: how many apps
+of this run were reused, and which were compiled.
 """
 import argparse
 import hashlib
@@ -273,7 +278,7 @@ def get(args):
                 continue
             os.makedirs(os.path.dirname(args.out) or '.', exist_ok=True)
             shutil.copyfile(entry, args.out)
-            record['used'] = True
+            record['used'] = record['reused'] = True
             answer = 'hit'
     state.save()
     print(answer)
@@ -306,6 +311,24 @@ def save_key(args):
     print(hashlib.sha256('\n'.join(used).encode()).hexdigest()[:32])
 
 
+def receive(args):
+    count = 0
+    for name in os.listdir(args.cache):
+        if re.fullmatch(r'[0-9a-f]{64}-[0-9a-f]{64}\.app', name):
+            count += 1
+        else:
+            path = os.path.join(args.cache, name)
+            shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+    print(count)
+
+
+def report(args):
+    apps = State(args.cache).load().d['apps']
+    compiled = [a['dir'] for a in apps if not a.get('reused')]
+    print('compiled apps: %d reused, %d compiled%s' % (len(apps) - len(compiled), len(compiled),
+                                                       ' (%s)' % ', '.join(compiled) if compiled else ''))
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     flags = []
@@ -326,9 +349,11 @@ def main(argv=None):
     k.add_argument('--cache', required=True)
     k.add_argument('--prefix', default='')
     k.add_argument('--matched', default='')
+    for name in ('receive', 'report'):
+        sub.add_parser(name).add_argument('--cache', required=True)
     args = p.parse_args(argv)
     args.flags = flags
-    {'names': names, 'get': get, 'put': put, 'save-key': save_key}[args.command](args)
+    {'names': names, 'get': get, 'put': put, 'save-key': save_key, 'receive': receive, 'report': report}[args.command](args)
 
 
 if __name__ == '__main__':

@@ -74,8 +74,11 @@ EXEMPT = {
         "only used with the opt-in workspace_compile input; the examples "
         "show the default per-dir compile",
     "scripts/compiled-app-cache.py":
-        "only used with the opt-in compiled_app_cache input; the examples "
-        "compile every app",
+        "only used with the opt-in compiled_app_cache, upload_compiled_apps and "
+        "compiled_apps_artifact inputs; the examples compile every app",
+    "scripts/start-bc-background.sh":
+        "one script for the two places the workflow can start BC "
+        "(start_bc_after_compile); the examples start BC in one place, inline",
     "scripts/run-tests-altool.py":
         "the altool runner is opt-in and BC 28+ only; the examples "
         "deliberately show the websocket runner, which works everywhere",
