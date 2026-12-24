@@ -324,6 +324,10 @@ def receive(args):
 
 def report(args):
     apps = State(args.cache).load().d['apps']
+    used = {a['key'] for a in apps if a.get('used')}
+    for name in os.listdir(args.cache):  # restored entries that this job did not take are not passed on
+        if name.endswith('.app') and name.split('-')[0] not in used:
+            os.remove(os.path.join(args.cache, name))
     compiled = [a['dir'] for a in apps if not a.get('reused')]
     print('compiled apps: %d reused, %d compiled%s' % (len(apps) - len(compiled), len(compiled),
                                                        ' (%s)' % ', '.join(compiled) if compiled else ''))

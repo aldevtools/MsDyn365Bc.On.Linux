@@ -396,6 +396,18 @@ class Workflow(unittest.TestCase):
         self.assertIn('COMPILED_APPS_RECEIVED: ${{ steps.compiled-in.outputs.received }}\n',
                       step('Compile AL apps (no publish yet)'))
 
+    def test_the_folder_to_upload_holds_only_the_apps_of_this_job(self):
+        self.compile_step()
+        os.remove(self.p('compiled-app-cache/state.json'))  # the next job
+        mine = sorted(os.listdir(self.p('compiled-app-cache')))
+        old = '%s-%s.app' % ('0' * 64, '1' * 64)
+        write(self.p('compiled-app-cache/' + old), 'an earlier version of an app')
+        shutil.rmtree(self.p('project/a/.alpackages'))  # a fresh checkout
+        shutil.rmtree(self.p('project/b/.alpackages'))
+        self.compile_step()
+        os.remove(self.p('compiled-app-cache/state.json'))
+        self.assertEqual(sorted(os.listdir(self.p('compiled-app-cache'))), mine)
+
     def test_a_job_without_the_artifact_compiles(self):
         for outcome, before in (('failure', False), ('success', False), ('success', True)):
             shutil.rmtree(self.p('compiled-app-cache'), ignore_errors=True)
