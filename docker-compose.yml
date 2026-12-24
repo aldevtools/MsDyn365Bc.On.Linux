@@ -37,7 +37,7 @@ services:
     ports:
       - "${SQL_PORT:-11433}:1433"
     tmpfs:
-      - /var/opt/mssql/data:size=4g,uid=10001,gid=10001
+      - /var/opt/mssql/data:size=${BC_SQL_DATA_SIZE:-4g},uid=10001,gid=10001
     volumes:
       - ${BC_ARTIFACTS_DIR:-bc-artifacts}:/bc/artifacts:ro
       # Custom license bind mount also exposed to SQL Server, because the

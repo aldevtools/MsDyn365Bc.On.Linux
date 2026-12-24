@@ -601,6 +601,16 @@ on:
         required: false
         type: number
         default: 2048
+      sql_data_size:
+        description: >-
+          Size of the tmpfs that holds SQL Server's data and log files
+          (BC_SQL_DATA_SIZE in docker-compose.yml). Raise it for jobs that fail
+          with "The transaction log for database 'CRONUS' is full", such as
+          repeated copies of a company in one container. The tmpfs uses the
+          runner's memory and swap.
+        required: false
+        type: string
+        default: "4g"
       bc_linux_ref:
         description: "Git ref of aldevtools/MsDyn365Bc.On.Linux to check out for scripts (master, a tag, or a commit SHA)"
         required: false
@@ -821,6 +831,7 @@ jobs:
       # talking to, and they run in different steps.
       COMPOSE_PROJECT_NAME: ${{ inputs.instance_slot == 0 && 'bc-linux' || format('bc-linux-{0}', inputs.instance_slot) }}
       MSSQL_MEMORY_LIMIT_MB: ${{ inputs.sql_memory_limit_mb }}
+      BC_SQL_DATA_SIZE: ${{ inputs.sql_data_size }}
 
     steps:
       # A self-hosted runner keeps its workspace between jobs. Without this, a
@@ -2199,6 +2210,11 @@ jobs:
         run: |
           mkdir -p ../bc-logs
           docker compose logs --no-color bc > "../bc-logs/bc-${{ inputs.bc_version }}.log" 2>&1 || true
+          # A full SQL data tmpfs shows in BC only as "transaction log ... is full"
+          # or a rolled back transaction, so record how full it is.
+          echo "=== SQL data directory and host memory ==="
+          docker compose exec -T sql df -h /var/opt/mssql/data || true
+          free -m || true
           echo "=== entrypoint.sh + selective filter output ==="
           grep -E "\[entrypoint\]|\[StartupHook\]|Selective|KEEP:|BC_CLEAR_ALL_APPS|BC_KEEP_APP_IDS|test framework|Library Assert|Microsoft_Any|Microsoft_Test Runner" "../bc-logs/bc-${{ inputs.bc_version }}.log" || true
           echo ""
