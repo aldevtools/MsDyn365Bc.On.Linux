@@ -377,7 +377,7 @@ class Workflow(unittest.TestCase):
         shutil.rmtree(self.p('project/a/.alpackages'))
         shutil.rmtree(self.p('project/b/.alpackages'))
         out = self.receive('success')
-        self.assertIn('ready=true', out)
+        self.assertIn('holds 2 apps', out)
         self.assertEqual([f for f in os.listdir(self.p('compiled-app-cache')) if not f.endswith('.app')], [])
         out = self.compile_step()
         self.assertEqual(out.count('>>> Reusing'), 2)
@@ -390,7 +390,6 @@ class Workflow(unittest.TestCase):
                 write(self.p('compiled-app-cache/state.json'), '{}')
             out = self.receive(outcome)
             self.assertIn('::warning::compiled apps: artifact compiled-apps-base', out)
-            self.assertNotIn('ready=true', out)
             self.assertFalse(os.path.exists(self.p('compiled-app-cache')))
         out = self.compile_step()
         self.assertEqual(out.count('>>> Compiling'), 2)
@@ -405,11 +404,11 @@ class Workflow(unittest.TestCase):
         with open(self.p('github_output')) as f:
             return r.stdout + f.read()
 
-    def test_bc_starts_once_and_after_the_compile_only_when_the_job_has_to_compile(self):
+    def test_bc_starts_once_and_after_the_compile_when_asked(self):
         text = workflow()
         early, late = step('Start BC on Linux (background)'), step('Start BC on Linux (after the compile)')
-        self.assertIn("if: ${{ !inputs.start_bc_after_compile || steps.compiled-in.outputs.ready == 'true' }}", early)
-        self.assertIn("if: ${{ inputs.start_bc_after_compile && steps.compiled-in.outputs.ready != 'true' }}", late)
+        self.assertIn('if: ${{ !inputs.start_bc_after_compile }}\n', early)  # whatever an artifact holds
+        self.assertIn('if: ${{ inputs.start_bc_after_compile }}\n', late)
         self.assertEqual(early.split('working-directory')[1], late.split('working-directory')[1])
         order = [text.index('- name: ' + n) for n in (
             'Check the compiled apps of the earlier job', 'Start BC on Linux (background)', 'Compile AL apps (no publish yet)',
