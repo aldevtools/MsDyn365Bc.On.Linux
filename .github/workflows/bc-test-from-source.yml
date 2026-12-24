@@ -1186,7 +1186,15 @@ jobs:
       # to fully boot. We do NOT wait for healthy here — instead the next
       # several steps (setup .NET, install AL, compile) run during that
       # boot window in parallel.
+      # A self-hosted machine still runs the previous job's stack. It must not share the memory with the compile, and its
+      # logs are not this job's.
+      - name: Remove the previous job's BC containers (late start)
+        if: ${{ inputs.start_bc_after_compile }}
+        working-directory: bc-linux
+        run: docker compose down --remove-orphans 2>/dev/null || true
+
       - name: Start BC on Linux (background)
+        id: bc-start
         if: ${{ !inputs.start_bc_after_compile }}
         working-directory: bc-linux
         run: bash scripts/start-bc-background.sh
@@ -1728,6 +1736,7 @@ jobs:
           bash bc-linux/scripts/workflow-summary.sh end COMPILE
 
       - name: Start BC on Linux (after the compile)
+        id: bc-start-late
         if: ${{ inputs.start_bc_after_compile }}
         working-directory: bc-linux
         run: bash scripts/start-bc-background.sh
@@ -2240,7 +2249,7 @@ jobs:
       # unnoticed while the tests stayed green (issue #233). Folded, so it costs
       # nothing to read past.
       - name: Startup hook patch report
-        if: always()
+        if: ${{ always() && (steps.bc-start.outcome != 'skipped' || steps.bc-start-late.outcome != 'skipped') }}
         working-directory: bc-linux
         continue-on-error: true
         run: |
@@ -2261,7 +2270,14 @@ jobs:
       - name: BC logs (on failure)
         if: failure()
         working-directory: bc-linux
+        env:
+          BC_START: ${{ steps.bc-start.outcome }} ${{ steps.bc-start-late.outcome }}
         run: |
+          # Containers found now would be another job's (self-hosted).
+          if [ "$BC_START" = "skipped skipped" ]; then
+            echo "BC was not started: the job failed before that, so there is no BC log."
+            exit 0
+          fi
           mkdir -p ../bc-logs
           docker compose logs --no-color bc > "../bc-logs/bc-${{ inputs.bc_version }}.log" 2>&1 || true
           echo "=== entrypoint.sh + selective filter output ==="

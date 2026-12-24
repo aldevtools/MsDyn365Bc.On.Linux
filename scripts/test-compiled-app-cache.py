@@ -415,6 +415,28 @@ class Workflow(unittest.TestCase):
             'Start BC on Linux (after the compile)', 'Wait for BC healthy')]
         self.assertEqual(order, sorted(order))
 
+    def test_a_late_start_removes_the_previous_stack_where_bc_would_have_started(self):
+        down = step("Remove the previous job's BC containers (late start)")
+        self.assertIn('if: ${{ inputs.start_bc_after_compile }}\n', down)
+        self.assertIn('docker compose down --remove-orphans 2>/dev/null || true\n', down)
+        text = workflow()
+        order = [text.index('- name: ' + n) for n in (
+            'Reserve the BC container stack on this machine', "Remove the previous job's BC containers (late start)",
+            'Compile AL apps (no publish yet)')]
+        self.assertEqual(order, sorted(order))
+
+    def test_no_log_is_shown_when_this_job_did_not_start_bc(self):
+        logs = step('BC logs (on failure)')
+        self.assertIn('BC_START: ${{ steps.bc-start.outcome }} ${{ steps.bc-start-late.outcome }}\n', logs)
+        run = textwrap.dedent(logs.split('run: |\n', 1)[1])
+        write(self.p('bin/docker'), '#!/bin/sh\necho "log of an older job"\n')
+        os.chmod(self.p('bin/docker'), 0o755)
+        env = dict(os.environ, PATH=self.p('bin') + os.pathsep + os.environ['PATH'], BC_START='skipped skipped')
+        r = subprocess.run(['bash', '-ec', run], cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (0, 'BC was not started: the job failed before that, so there is no BC log.\n'), r.stderr)
+        self.assertIn("steps.bc-start.outcome != 'skipped' || steps.bc-start-late.outcome != 'skipped'",
+                      step('Startup hook patch report'))
+
     def test_the_hand_over_steps_cannot_fail_the_run(self):
         for name in ('Download the compiled apps of an earlier job', 'Upload the compiled apps for later jobs'):
             self.assertIn('continue-on-error: true', step(name), name)
