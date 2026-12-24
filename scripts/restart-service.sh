@@ -42,6 +42,12 @@ fi
 
 START=$(date +%s)
 echo "[restart-service] requesting restart of NST (current pid $OLD_PID)..."
+# The Reporting Service (mono, BC_RDLC_RENDERER=mono) is a child process that outlives the NST and keeps port 5005. The new
+# NST then talks to the old one, and every RDLC render fails with "Exception was thrown by handler". Stop all of them first;
+# the new NST starts its own.
+for p in $(ps -eo pid,args | awk '/[R]eporting\.Service\.exe/ {print $1}'); do
+    kill -KILL "$p" 2>/dev/null || true
+done
 touch /tmp/bc-restart-requested
 kill -TERM "$OLD_PID" 2>/dev/null || true
 
