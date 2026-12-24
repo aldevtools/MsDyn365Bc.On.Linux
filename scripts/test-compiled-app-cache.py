@@ -463,6 +463,14 @@ class Workflow(unittest.TestCase):
         self.assertIn("steps.bc-start.outcome != 'skipped' || steps.bc-start-late.outcome != 'skipped'",
                       step('Startup hook patch report'))
 
+    def test_scripts_older_than_the_workflow_fail_at_the_checkout(self):
+        check = step('Check that bc_linux_ref has the scripts of this workflow')
+        self.assertLess(workflow().index(check), workflow().index('- name: Pre-compile script'))
+        run = re.search(r'run: \|\n(.*)', check, re.S).group(1)
+        r = subprocess.run(['bash', '-ec', textwrap.dedent(run)], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('::error::bc_linux_ref', r.stdout)
+
     def test_the_hand_over_steps_cannot_fail_the_run(self):
         for name in ('Download the compiled apps of an earlier job', 'Upload the compiled apps for later jobs'):
             self.assertIn('continue-on-error: true', step(name), name)

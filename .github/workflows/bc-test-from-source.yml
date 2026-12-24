@@ -634,7 +634,7 @@ on:
         type: number
         default: 2048
       bc_linux_ref:
-        description: "Git ref of aldevtools/MsDyn365Bc.On.Linux to check out for scripts (master, a tag, or a commit SHA)"
+        description: "Git ref of aldevtools/MsDyn365Bc.On.Linux to check out for scripts (master, a tag, or a commit SHA). Not older than the workflow you call."
         required: false
         type: string
         default: "master"
@@ -875,6 +875,10 @@ jobs:
           repository: ${{ vars.BC_LINUX_REPOSITORY || 'aldevtools/MsDyn365Bc.On.Linux' }}
           ref: ${{ inputs.bc_linux_ref }}
           path: bc-linux
+
+      - name: Check that bc_linux_ref has the scripts of this workflow
+        run: |
+          [ -f bc-linux/scripts/start-bc-background.sh ] || { echo "::error::bc_linux_ref is older than this workflow: use a newer ref, or call the workflow at the same ref"; exit 1; }
 
       # Opt-in caller hook on the build tree (e.g. build-time internalsVisibleTo).
       # Passed through env, never interpolated into the script text.
