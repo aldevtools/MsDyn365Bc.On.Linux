@@ -374,6 +374,9 @@ on:
           compiled-apps-<artifact_name_suffix>, right after the compile, for
           compiled_apps_artifact of later jobs of the same run. Kept for
           backup_retention_days. No effect together with workspace_compile.
+          An app that gets analyzers is not in it, so every later job compiles
+          it. Set artifact_name_suffix, unique in the run: two jobs without one
+          write the same artifact name, and the second upload fails.
         required: false
         type: boolean
         default: false
