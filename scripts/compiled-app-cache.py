@@ -201,7 +201,8 @@ def key_of(args, state):
     deps = [str(d.get('id') or d.get('appId') or '').lower() for d in manifest.get('dependencies') or []]
     if manifest.get('application'):
         deps.append(APPLICATION_APP_ID)
-    record = {'dir': args.dir_name, 'id': str(manifest.get('id', '')).lower(), 'key': None, 'deps': deps}
+    record = {'dir': args.dir_name, 'id': str(manifest.get('id', '')).lower(), 'key': None, 'deps': deps,
+              'out': os.path.basename(args.out)}
     old = state.app(args.dir_name)
     if old:
         state.d['apps'].remove(old)
@@ -209,11 +210,11 @@ def key_of(args, state):
     if why:
         return record, why
     try:
-        # .alpackages: the packages committed there. The compile loop copies the apps of build/ into it before this call; they count
-        # with their key.
-        built = set(apps_in(args.build))
+        # .alpackages: the packages committed there or written by a script. The compile loop copies the apps of build/ into it before
+        # this call; those this run compiled or reused count with their key, so only their names are left out.
+        built = {a['out'] for a in state.d['apps']}
         folder = os.path.join(args.app_dir, '.alpackages')
-        paths = sorted(os.path.join(d, n) for d, _dirs, files in os.walk(folder) for n in files
+        paths = sorted(os.path.join(d, n) for d, _dirs, files in os.walk(folder, followlinks=True) for n in files
                        if n.lower().endswith('.app') and not (d == folder and n in built))
         committed = [(os.path.relpath(p, folder), file_hash(p)) for p in paths]
         symbols = state.fixed('symbols', lambda: folder_hash(args.symbols, tree_hash))
@@ -224,6 +225,9 @@ def key_of(args, state):
         if unknown:
             return record, 'it depends on %s, which has no key' % unknown[0]
         probing = [p for f in args.flags if f.startswith(PROBING) for p in f[len(PROBING):].split(';')]
+        wrapper = shutil.which(args.flags[0])  # `AL` is a script install-al-compiler.sh writes; it can add arguments of its own
+        if not wrapper:
+            raise CannotFollow('the compile command %s is not on PATH' % args.flags[0])
         inputs = {
             'script': [file_hash(__file__), file_hash(_bcapp.__file__)],
             'dir': args.dir_name,
@@ -232,6 +236,7 @@ def key_of(args, state):
             'symbols': symbols,
             'committed': committed,
             'command': args.flags,
+            'wrapper': state.fixed('wrapper', lambda: file_hash(wrapper)),
             'probing': [state.fixed('probing ' + p, lambda p=p: folder_hash(p, tool_hash)) for p in probing],
             'dependencies': deps,
         }
@@ -311,7 +316,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest='command', required=True)
     sub.add_parser('names').add_argument('--bc-version', required=True)
     g = sub.add_parser('get')
-    for name in ('--cache', '--app-dir', '--dir-name', '--symbols', '--build', '--tool-dir', '--out'):
+    for name in ('--cache', '--app-dir', '--dir-name', '--symbols', '--tool-dir', '--out'):
         g.add_argument(name, required=True)
     g.add_argument('--no-reuse', action='store_true')
     q = sub.add_parser('put')

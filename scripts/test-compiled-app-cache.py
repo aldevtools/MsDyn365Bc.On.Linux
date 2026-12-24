@@ -21,6 +21,7 @@ class Run:
 
     def __init__(self, root, env=None, script=SCRIPT):
         self.root, self.env, self.script = root, dict(os.environ, **(env or {})), script
+        self.env['PATH'] = os.path.join(root, 'bin') + os.pathsep + self.env['PATH']
         if os.path.exists(self.p('cache/state.json')):
             os.remove(self.p('cache/state.json'))
         for f in os.listdir(self.p('build')):
@@ -39,7 +40,7 @@ class Run:
         """The answer of get; a miss is "compiled" and stored, as the workflow does."""
         out = 'build/%s.app' % name
         answer = self.call('get', '--cache', 'cache', '--app-dir', 'project/' + name, '--dir-name', name, '--symbols', 'symbols',
-                           '--build', 'build', '--tool-dir', 'tool', '--out', out, *extra, '--', *flags)
+                           '--tool-dir', 'tool', '--out', out, *extra, '--', 'AL', 'compile', *flags)
         if answer != 'hit':
             write(self.p(out), 'compiled %s' % name)
         if answer == 'miss':
@@ -81,6 +82,8 @@ class Keys(unittest.TestCase):
             self.w('project/%s/app.json' % n, manifest(n, *deps))
             self.w('project/%s/src/a.al' % n, 'codeunit 1 %s { }' % n)
         self.w('tool/alc.dll', 'compiler')
+        self.w('bin/AL', '#!/bin/sh\nexec alc "$@"\n')
+        os.chmod(os.path.join(self.root, 'bin/AL'), 0o755)
         self.package('symbols/System.app', 'system')
         os.makedirs(os.path.join(self.root, 'build'))
         self.assertEqual(Run(self.root).all(), ['miss'] * 4)
@@ -146,6 +149,22 @@ class Keys(unittest.TestCase):
         self.assertEqual(run.compile('other'), 'hit')
         self.package('project/other/.alpackages/ThirdParty.app', 'third')
         self.assertEqual(Run(self.root).compile('other'), 'miss')
+
+    def test_the_text_of_the_al_wrapper_counts(self):
+        self.w('bin/AL', '#!/bin/sh\nexec alc /nowarn:AL0001 "$@"\n')
+        self.assertEqual(Run(self.root).all(), ['miss'] * 4)
+
+    def test_a_package_a_script_wrote_into_build_counts(self):
+        def compile_with(content):
+            run = Run(self.root)
+            # pre_compile_script writes it; the compile loop copies build/*.app into .alpackages.
+            for folder in ('build', 'project/other/.alpackages'):
+                self.package(folder + '/ThirdParty.app', 'third', content)
+            return run.compile('other')
+
+        self.assertEqual(compile_with('old'), 'miss')
+        self.assertEqual(compile_with('old'), 'hit')
+        self.assertEqual(compile_with('new'), 'miss')
 
     def test_extra_symbols_make_every_earlier_app_count(self):
         env = {'EXTRA_SYMBOLS_ARTIFACT_NAME': 'third-party'}
@@ -225,6 +244,12 @@ class Keys(unittest.TestCase):
         self.w('tool/alc.dll', 'compiler')
         os.remove(os.path.join(self.root, 'symbols/System.app'))
         self.assertEqual(Run(self.root).compile('other'), 'skip')
+
+    def test_a_package_behind_a_linked_folder_of_alpackages_counts(self):
+        self.package('elsewhere/ThirdParty.app', 'third')
+        os.makedirs(os.path.join(self.root, 'project/other/.alpackages'))
+        os.symlink(os.path.join(self.root, 'elsewhere'), os.path.join(self.root, 'project/other/.alpackages/linked'))
+        self.assertEqual(Run(self.root).compile('other'), 'miss')
 
     def test_a_package_in_a_subfolder_of_alpackages_counts(self):
         self.package('project/other/.alpackages/sub/ThirdParty.app', 'third')

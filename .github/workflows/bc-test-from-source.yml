@@ -1536,7 +1536,7 @@ jobs:
             if [ -n "$COMPILED_APP_CACHE" ]; then
               [ "$#" -gt 0 ] && no_reuse=(--no-reuse)
               cached=$(python3 bc-linux/scripts/compiled-app-cache.py get --cache compiled-app-cache \
-                --app-dir "$src" --dir-name "$d" --symbols symbols --build build --tool-dir "$AL_TOOL_DIR" \
+                --app-dir "$src" --dir-name "$d" --symbols symbols --tool-dir "$AL_TOOL_DIR" \
                 --out "$out" "${no_reuse[@]}" -- "${compile[@]}") || cached="failed"
               case "$cached" in
                 hit)
