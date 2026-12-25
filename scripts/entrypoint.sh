@@ -656,18 +656,25 @@ if [ -f /bc/tools/patcher/PatchNclTestPage.dll ]; then
         if [ -f "$SERVICE_DIR/YamlDotNet.dll" ] && $PATCHER newline "$SERVICE_DIR/YamlDotNet.dll" 2>&1 | tail -1; then
             log_step "Patched YamlDotNet.dll (newline, Windows text behaviour)"
         fi
-        # TestPage runs BC's client layer inside the server (issue #227). An error raised in
-        # OnClosePage is shown by NavFormCloseHandler (Nav.Client.UI) as the page text, two
-        # Environment.NewLine and the error; TestPageClient joins validation errors with it.
-        # GetLastErrorText turns each CRLF into "\" with Nav.Ncl's (patched) CRLF, so these two
-        # must write CRLF as well, or the LFs reach AL unchanged. A failed patch stops the
-        # boot: the other text patches pipe through tail, which hides the patcher's exit code.
-        for TXT_ASM in Microsoft.Dynamics.Nav.Client.UI Microsoft.Dynamics.Nav.Client.TestPageClient; do
+        # Three assemblies write text that Nav.Ncl takes apart again at its own (patched) CRLF, so
+        # they must write CRLF as well:
+        #   Nav.Client.UI, Nav.Client.TestPageClient: TestPage runs BC's client layer inside the
+        #     server (issue #227). An error raised in OnClosePage is shown by NavFormCloseHandler
+        #     as the page text, two Environment.NewLine and the error; TestPageClient joins
+        #     validation errors with it. GetLastErrorText turns each CRLF into "\"; LFs reach AL
+        #     unchanged.
+        #   BusinessCentral.Bcl: LicenseReader joins the lines at the top of the license file with
+        #     Environment.NewLine, and LicenseInformationDataProvider (Nav.Ncl) splits them at it,
+        #     one "License Information" row per line. With LF there, the whole text became one row
+        #     longer than the Text[250] field, and every read of the table failed.
+        # A failed patch stops the boot: the other text patches pipe through tail, which hides
+        # the patcher's exit code.
+        for TXT_ASM in Microsoft.Dynamics.Nav.Client.UI Microsoft.Dynamics.Nav.Client.TestPageClient Microsoft.Dynamics.BusinessCentral.Bcl; do
             [ -f "$SERVICE_DIR/$TXT_ASM.dll" ] || continue
-            CLIENT_NL_OUT=$($PATCHER newline "$SERVICE_DIR/$TXT_ASM.dll" 2>&1) && CLIENT_NL_RC=0 || CLIENT_NL_RC=$?
-            echo "$CLIENT_NL_OUT" | tail -1
-            if [ "$CLIENT_NL_RC" != "0" ]; then
-                log_step "ERROR: newline patch for $TXT_ASM.dll failed (exit $CLIENT_NL_RC)"
+            PAIR_NL_OUT=$($PATCHER newline "$SERVICE_DIR/$TXT_ASM.dll" 2>&1) && PAIR_NL_RC=0 || PAIR_NL_RC=$?
+            echo "$PAIR_NL_OUT" | tail -1
+            if [ "$PAIR_NL_RC" != "0" ]; then
+                log_step "ERROR: newline patch for $TXT_ASM.dll failed (exit $PAIR_NL_RC)"
                 exit 1
             fi
             log_step "Patched $TXT_ASM.dll (newline, Windows text behaviour)"
