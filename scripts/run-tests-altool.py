@@ -338,6 +338,13 @@ def is_infrastructure_error(run: "CodeunitRun") -> bool:
     return any(marker in low for marker in _INFRASTRUCTURE_ERROR_MARKERS)
 
 
+def _no_answer_error(cuid: int, codeunit_limit: float, time_given: float) -> str:
+    """Error of a codeunit that did not answer: names the limit (seconds) that ended the wait."""
+    if time_given < codeunit_limit:
+        return f"codeunit {cuid}: no answer before the overall timeout"
+    return f"codeunit {cuid}: no answer within {codeunit_limit / 60:g} minutes (codeunit timeout)"
+
+
 def run_codeunit(
     altool_cmd: str,
     cuid: int,
@@ -347,6 +354,7 @@ def run_codeunit(
     company: str | None,
     env: dict,
     timeout_seconds: float,
+    codeunit_timeout_seconds: float | None = None,
 ) -> CodeunitRun:
     run = CodeunitRun(cuid)
     cmd = [
@@ -381,7 +389,7 @@ def run_codeunit(
         if isinstance(partial, bytes):
             partial = partial.decode("utf-8", errors="replace")
         print(partial)
-        run.error = f"timed out after {int(timeout_seconds)}s"
+        run.error = _no_answer_error(cuid, codeunit_timeout_seconds or timeout_seconds, timeout_seconds)
         run.elapsed_seconds = time.monotonic() - start
         return run
     except FileNotFoundError:
@@ -907,6 +915,8 @@ def run_codeunits_via_hub(
                                              codeunit_timeout_seconds)
                 except TimeoutError as ex:
                     run.error = str(ex)
+                    if time.monotonic() >= per_deadline:
+                        run.error = _no_answer_error(cuid, codeunit_timeout_seconds, remaining_overall)
                     run.elapsed_seconds = time.monotonic() - cu_start
                     # Connection state unknown after a timeout — recycle it.
                     if not reconnect():
@@ -1182,6 +1192,7 @@ def main() -> int:
             run = run_codeunit(
                 args.altool_cmd, cuid, args.server, args.server_instance, args.port,
                 company, env, min(args.codeunit_timeout * 60, remaining),
+                args.codeunit_timeout * 60,
             )
             if is_infrastructure_error(run):
                 nonlocal infrastructure_retries
@@ -1196,6 +1207,7 @@ def main() -> int:
                     run = run_codeunit(
                         args.altool_cmd, cuid, args.server, args.server_instance, args.port,
                         company, env, min(args.codeunit_timeout * 60, remaining),
+                        args.codeunit_timeout * 60,
                     )
                     if run.error:
                         run.error = f"{run.error} [retry of: {first_error}]"
