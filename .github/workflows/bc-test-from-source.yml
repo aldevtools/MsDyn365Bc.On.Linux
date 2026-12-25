@@ -661,6 +661,16 @@ on:
         required: false
         type: number
         default: 30
+      codeunit_timeout_minutes:
+        description: >-
+          Time limit, in minutes, for one test codeunit (the --codeunit-timeout of
+          the test runner scripts). Default 10. A codeunit that does not answer in
+          this time is reported as an error, and the runner opens a new session for
+          the next one. Raise it for a suite with a slow codeunit; keep it below
+          test_timeout_minutes.
+        required: false
+        type: number
+        default: 10
       health_timeout_minutes:
         description: >-
           How long to wait for the BC container to report healthy. Default 30.
@@ -2124,6 +2134,7 @@ jobs:
                 --dev-url "http://localhost:${BC_DEV_PORT}/BC/dev" \
                 --api-port "$BC_API_PORT" \
                 "${COMPANY_ARGS[@]}" \
+                --codeunit-timeout ${{ inputs.codeunit_timeout_minutes }} \
                 --timeout ${{ inputs.test_timeout_minutes }} 2>&1 | tee "$tmplog"
             elif [ "$EFFECTIVE_RUNNER" = "altool" ]; then
               # test_runner=altool (explicit force): EVERY codeunit through
@@ -2146,6 +2157,7 @@ jobs:
                 --base-url "http://localhost:${BC_ODATA_PORT}/BC" \
                 --api-port "$BC_API_PORT" \
                 "${COMPANY_ARGS[@]}" \
+                --codeunit-timeout ${{ inputs.codeunit_timeout_minutes }} \
                 --timeout ${{ inputs.test_timeout_minutes }} 2>&1 | tee "$tmplog"
             else
               ./scripts/run-tests.sh \
@@ -2157,6 +2169,7 @@ jobs:
                 "${COMPANY_ARGS[@]}" \
                 "${RUNNER_CODEUNIT_ARGS[@]}" \
                 "${SKIP_PUBLISH_ARGS[@]}" \
+                --codeunit-timeout ${{ inputs.codeunit_timeout_minutes }} \
                 --timeout ${{ inputs.test_timeout_minutes }} 2>&1 | tee "$tmplog"
             fi
             RUN_TESTS_RC=${PIPESTATUS[0]}

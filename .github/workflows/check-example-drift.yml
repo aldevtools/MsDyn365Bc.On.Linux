@@ -80,6 +80,9 @@ jobs:
       - name: Batched JUnit reports merge without loss
         run: python3 scripts/merge-junit-batches.py --self-test
 
+      - name: The per-codeunit time limit reaches every runner and its error names it
+        run: python3 scripts/test-codeunit-timeout.py
+
       - name: run-tests.sh runs every batch (end to end, fake BC)
         run: python3 scripts/test-run-tests-batching.py
 

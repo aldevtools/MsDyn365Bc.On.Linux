@@ -34,6 +34,7 @@
 #                              else 7085)
 #   --auth <user:pass>         Authentication (default: BCRUNNER:Admin123!)
 #   --timeout <minutes>        Overall timeout (default: 30)
+#   --codeunit-timeout <minutes> Time limit for one test codeunit (default: 10)
 #   --test-runner-app <path>   TestRunnerExtension .app (auto-detected)
 
 set -uo pipefail
@@ -53,6 +54,7 @@ CODEUNIT_RANGE=""
 APP_FILE=""
 SKIP_PUBLISH=0
 TIMEOUT_MIN=30
+CODEUNIT_TIMEOUT_MIN=10
 DISABLED_TESTS_DIR=""
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -87,6 +89,7 @@ Options:
                              else 7085)
   --auth <user:pass>         Authentication (default: BCRUNNER:Admin123!)
   --timeout <minutes>        Overall timeout (default: 30)
+  --codeunit-timeout <minutes> Time limit for one test codeunit (default: 10)
   --test-runner-app <path>   TestRunnerExtension .app (auto-detected)
   --disabled-tests <dir>     Directory with DisabledTests JSON files
   --renew-client-context     Open a NEW client session before every test codeunit.
@@ -131,7 +134,8 @@ while [[ $# -gt 0 ]]; do
         --junit-output) JUNIT_OUTPUT="$2"; shift 2;;
         --renew-client-context) RENEW_CLIENT_CONTEXT=1; shift;;
         --test-runner-codeunit) TEST_RUNNER_CODEUNIT="$2"; shift 2;;
-        --host|--test-runner|--suite-name|--codeunit-timeout|--extension-id|--sql-password) shift 2;;
+        --codeunit-timeout) CODEUNIT_TIMEOUT_MIN="$2"; shift 2;;
+        --host|--test-runner|--suite-name|--extension-id|--sql-password) shift 2;;
         *) echo "Unknown option: $1 (try --help)"; exit 1;;
     esac
 done
@@ -836,7 +840,7 @@ execute_chunk() {
             --suite "DEFAULT" \
             --num-codeunits "$num_codeunits" \
             --timeout "$timeout_min" \
-            --codeunit-timeout 10 \
+            --codeunit-timeout "$CODEUNIT_TIMEOUT_MIN" \
             --max-iterations "$max_iter" \
             "${renew_flag[@]}" \
             --junit-output "$in_container_junit" )
@@ -864,7 +868,7 @@ execute_chunk() {
             --suite "DEFAULT" \
             --num-codeunits "$num_codeunits" \
             --timeout "$timeout_min" \
-            --codeunit-timeout 10 \
+            --codeunit-timeout "$CODEUNIT_TIMEOUT_MIN" \
             --max-iterations "$max_iter" \
             "${renew_flag[@]}" \
             --junit-output "$junit_path"
@@ -881,7 +885,7 @@ execute_chunk() {
             --suite "DEFAULT" \
             --num-codeunits "$num_codeunits" \
             --timeout "$timeout_min" \
-            --codeunit-timeout 10 \
+            --codeunit-timeout "$CODEUNIT_TIMEOUT_MIN" \
             --max-iterations "$max_iter" \
             "${renew_flag[@]}" \
             --junit-output "$junit_path"

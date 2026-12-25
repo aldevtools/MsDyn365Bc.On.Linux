@@ -182,6 +182,7 @@ def _run_websocket(args, codeunit_ids: list[int], junit_path: str) -> _RunnerRes
         "--dev-url", args.dev_url,
         "--api-port", str(args.api_port),
         "--timeout", str(args.timeout),
+        "--codeunit-timeout", str(args.codeunit_timeout),
     ]
     if args.company:
         cmd += ["--company", args.company]
