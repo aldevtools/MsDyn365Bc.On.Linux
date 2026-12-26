@@ -2097,6 +2097,14 @@ by_name = {}
 for aid, info in apps.items():
     if info.get("name") in NAMES:
         by_name[aid] = info
+# The application stack is installed for the tenant in every demo database.
+BASELINE = {
+    "8874ed3a-0643-4247-9ced-7a7002f7135d",  # System
+    "63ca2fa4-4f03-4f2b-a480-172fef340d3f",  # System Application
+    "f3552374-a1f2-4356-848e-196002525837",  # Business Foundation
+    "437dbf0e-84ff-417a-965d-ed2bb9650972",  # Base Application
+    "c1335042-3002-4257-bf8a-75c898ccb1b8",  # Application umbrella
+}
 visited, ordered = set(), []
 def visit(aid):
     if aid in visited:
@@ -2107,7 +2115,12 @@ def visit(aid):
         return
     for dep in info.get("dependencies", []):
         visit(dep["id"])
-    if aid in by_name:
+    # Publish the dependencies the walk reaches too, not only NAMES. Tests-TestLibraries
+    # (BC 28+) depends on "Application Test Library": the sandbox database has it
+    # installed, the onprem one does not, and without it Tests-TestLibraries fails
+    # with AL1024. On sandbox this publish answers 422 "already deployed", which
+    # boot_publish_check accepts.
+    if aid not in BASELINE:
         ordered.append(info["path"])
 for aid in by_name:
     visit(aid)
