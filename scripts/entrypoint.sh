@@ -2120,7 +2120,7 @@ def visit(aid):
     # installed, the onprem one does not, and without it Tests-TestLibraries fails
     # with AL1024. On sandbox this publish answers 422 "already deployed", which
     # boot_publish_check accepts.
-    if aid in by_name or aid not in BASELINE:
+    if aid not in BASELINE:
         ordered.append(info["path"])
 for aid in by_name:
     visit(aid)
