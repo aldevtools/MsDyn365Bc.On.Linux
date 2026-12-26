@@ -220,7 +220,7 @@ and `stage-symbols.py`. It isn't: the app simply never installed.
 `scripts/publish-app.sh` now detects the FTS 422 and says so explicitly.
 
 **The standard Base Application needs it too.** It declares
-`OptimizeForTextSearch` itself (130 fields on BC 27, 147 on BC 28 and 29:
+`OptimizeForTextSearch` itself (130 fields on BC 27, 147 on BC 28, 29 and 30:
 Contact, Customer, Vendor, Item and others), so on the default stack you
 cannot copy a company or create a new one, with no app of your own
 installed. Building the new company's tables creates those indexes, and
