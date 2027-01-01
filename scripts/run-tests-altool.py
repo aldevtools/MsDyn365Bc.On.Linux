@@ -150,7 +150,8 @@ def discover_test_codeunits(app_path: str, spans: list[tuple[int, int]]) -> list
     def collect(node: dict) -> None:
         for cu in node.get("Codeunits", []):
             props = {p["Name"]: p["Value"] for p in cu.get("Properties", [])}
-            if props.get("Subtype") != "Test":
+            # AL keywords are case-insensitive, and the symbol file keeps the case as written ("test").
+            if str(props.get("Subtype", "")).lower() != "test":
                 continue
             cuid = cu.get("Id")
             if not isinstance(cuid, int):

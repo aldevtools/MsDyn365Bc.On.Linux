@@ -385,6 +385,9 @@ async Task<int> RunTests()
 
     try { rpc.Dispose(); ws.Dispose(); } catch { }
 
+    // The loop can end on "All tests executed" without a read, and a read inside it can fail.
+    await PrintLiveResults(authBytes, codeunitsRun, numCodeunits, startTime);
+
     if (!runCompleted)
     {
         Log($"WARN: run ended without completing — {codeunitsRun}/{numCodeunits} codeunit(s) executed. " +
@@ -443,7 +446,8 @@ async Task PrintLiveResults(byte[] authBytes, int codeunitsRun, int numCodeunits
         var apiBase = $"http://{odataHost}/BC/api/custom/automation/v1.0/companies({cachedCompanyId})";
         // Only fetch new results using $skip — results are ordered by primary key (insertion order)
         var filter = Uri.EscapeDataString("testSuite eq 'DEFAULT' and lineType eq 'Function' and result ne ' '");
-        var url = $"{apiBase}/testResults?$filter={filter}&$top=500&$skip={odataResultsSeen}";
+        const int ResultPageSize = 500;
+        var url = $"{apiBase}/testResults?$filter={filter}&$top={ResultPageSize}&$skip={odataResultsSeen}";
         var resp = await cachedHttp.GetStringAsync(url);
         var results = JObject.Parse(resp)["value"] as JArray;
         if (results == null || results.Count == 0) return;
@@ -535,8 +539,17 @@ async Task PrintLiveResults(byte[] authBytes, int codeunitsRun, int numCodeunits
             printedCodeunits.Add(cuId);
         }
         Console.Out.Flush();
+
+        // A full page means there may be more rows. Without this a codeunit with more than 500 tests loses the
+        // results past the 500th when nothing runs after it, failures included, and the run stays green.
+        if (results.Count == ResultPageSize)
+            await PrintLiveResults(authBytes, codeunitsRun, numCodeunits, startTime);
     }
-    catch { /* OData read failed — silent */ }
+    catch (Exception ex)
+    {
+        // The next call reads the same rows again. A failure on the last call loses them, so say so.
+        Console.Error.WriteLine($"[testrunner] WARN: reading test results failed: {ex.Message}");
+    }
 }
 
 
