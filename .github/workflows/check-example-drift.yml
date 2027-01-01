@@ -86,6 +86,9 @@ jobs:
       - name: run-tests.sh runs every batch (end to end, fake BC)
         run: python3 scripts/test-run-tests-batching.py
 
+      - name: wait-for-bc-healthy.sh says what the server was doing
+        run: bash scripts/test-wait-for-bc-healthy.sh
+
       - name: app-installed-in-db.sh leaves the stdin of its caller alone
         run: bash scripts/test-app-installed-in-db.sh
 

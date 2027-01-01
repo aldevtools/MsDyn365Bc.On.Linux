@@ -10,11 +10,15 @@
 # line from the most recent [entrypoint] log message every 60 seconds
 # so you can see what BC is doing without staring at silence.
 #
+# On failure it prints the last [entrypoint] lines and the last server log
+# lines, each with its time. The server writes one log entry as about 30 lines,
+# so each entry is shortened to "time message".
+#
 # Exit codes:
 #   0  BC reached `healthy` within the timeout
 #   1  BC reached `unhealthy`, the container died, or the timeout
-#      expired. The last 100 lines of `docker compose logs bc` are
-#      printed before exit so the failure context is preserved.
+#      expired. The log lines described above are printed before exit so
+#      the failure context is preserved.
 #
 # This is a single canonical implementation of the BC-readiness loop
 # that the previous codebase had inlined into bc-test-from-source.yml,
@@ -35,6 +39,39 @@ LAST_PROGRESS=0
 STATUS="unknown"
 
 echo "Waiting for BC to be healthy (max ${TIMEOUT_MIN} min)..."
+
+# Reads `docker compose logs -t bc` and prints one line per entry, with its time.
+# A server log record (OpenTelemetry console export) becomes "time message";
+# every other line is kept as it is. A message repeated back to back is counted.
+one_line_per_entry() {
+    awk '
+        function flush() { if (n > 1) print "    (previous line " n " times)"; n = 0 }
+        function out(time, msg) {
+            if (msg == last) { n++; return }
+            flush(); last = msg; n = 1
+            print time " " substr(msg, 1, 300)
+        }
+        {
+            sub(/^[^|]*\| /, "")
+            time = substr($1, 12, 8)
+            line = $0
+            sub(/^[^ ]+ ?/, "", line)
+        }
+        line ~ /^LogRecord\.Timestamp:/ { record = 1; split(line, f, " "); at = substr(f[2], 12, 8); next }
+        line ~ /^LogRecord\.(FormattedMessage|Exception)/ { sub(/^LogRecord\.[A-Za-z.]+: */, "", line); out(at, line); next }
+        line ~ /^telemetry\.sdk\.version:/ { record = 0; next }
+        record && line !~ /^\[/ { next }
+        line != "" { out(time, line) }
+        END { flush() }
+    '
+}
+
+print_server_activity() {
+    echo "--- last [entrypoint] lines (time UTC) ---"
+    docker compose logs -t bc 2>&1 | grep -F '[entrypoint]' | tail -15 | one_line_per_entry
+    echo "--- last server log entries (time UTC) ---"
+    docker compose logs -t --tail 20000 bc 2>&1 | one_line_per_entry | tail -60
+}
 
 # How long a missing container is tolerated before it counts as a failure. The
 # caller runs `docker compose up -d` first, so the container normally exists on
@@ -71,7 +108,7 @@ for i in $(seq 1 "$MAX_ITER"); do
             ;;
         unhealthy)
             echo "ERROR: BC container reached 'unhealthy'"
-            docker compose logs bc 2>&1 | tail -100
+            print_server_activity
             exit 1
             ;;
     esac
@@ -81,7 +118,7 @@ for i in $(seq 1 "$MAX_ITER"); do
         exited|dead)
             EXIT_CODE=$(docker inspect --format='{{.State.ExitCode}}' "$CID" 2>/dev/null || echo "?")
             echo "ERROR: BC container is no longer running (state=${RUN_STATE}, exit code ${EXIT_CODE})"
-            docker compose logs bc 2>&1 | tail -100
+            print_server_activity
             exit 1
             ;;
     esac
@@ -93,6 +130,9 @@ for i in $(seq 1 "$MAX_ITER"); do
         ELAPSED=$((NOW - START_TIME))
         LAST_LOG=$(docker compose logs bc 2>&1 | grep -E '\[entrypoint\]' | tail -1 | sed 's/^bc-1[[:space:]]*|[[:space:]]*//')
         echo "  ${ELAPSED}s — status=${STATUS}${LAST_LOG:+ — $LAST_LOG}"
+        # The entrypoint says nothing while NST starts, so show what NST did last.
+        LAST_SERVER=$(docker compose logs -t --tail 300 bc 2>&1 | one_line_per_entry | grep -v -e '\[entrypoint\]' -e '(previous line' | tail -1 | cut -c1-200)
+        [ -n "$LAST_SERVER" ] && echo "      server: $LAST_SERVER"
         LAST_PROGRESS=$NOW
     fi
 
@@ -100,5 +140,5 @@ for i in $(seq 1 "$MAX_ITER"); do
 done
 
 echo "ERROR: BC did not become healthy within ${TIMEOUT_MIN} minutes (final status: ${STATUS})"
-docker compose logs bc 2>&1 | tail -100
+print_server_activity
 exit 1
