@@ -677,7 +677,9 @@ on:
           BC normally reaches healthy in 1-2 minutes in CI, so the default is
           mostly headroom for a slow artifact restore. Lower it for a leg that
           is expected to fail — a preview BC version that cannot boot otherwise
-          burns the full 30 minutes doing nothing, on every run.
+          burns the full 30 minutes doing nothing, on every run. A database that
+          already holds a large app takes far longer (NST compiles it first); the
+          container's own healthcheck allows at least 60 minutes.
         required: false
         type: number
         default: 30

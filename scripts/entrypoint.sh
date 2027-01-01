@@ -1764,7 +1764,11 @@ exec 3>/tmp/bc-stdin
     done
     NST_WAIT_ELAPSED=$(( $(date +%s) - NST_WAIT_START ))
     TOTAL_ELAPSED=$(( $(date +%s) - ENTRYPOINT_START ))
-    echo "[entrypoint] [${TOTAL_ELAPSED}s] Dev endpoint ready (HTTP $HTTP) — NST startup: ${NST_WAIT_ELAPSED}s"
+    if [ "$HTTP" = "000" ]; then
+        echo "[entrypoint] [${TOTAL_ELAPSED}s] WARN: dev endpoint did not answer (HTTP 000), NST is not up yet; continuing — NST startup: over ${NST_WAIT_ELAPSED}s"
+    else
+        echo "[entrypoint] [${TOTAL_ELAPSED}s] Dev endpoint ready (HTTP $HTTP) — NST startup: ${NST_WAIT_ELAPSED}s"
+    fi
 
     # Replace Reporting Service .exe with sleep stub NOW (after BC startup probed the assembly).
     # The SideServiceWatchdog will call Process.Start on this path and see a live process.

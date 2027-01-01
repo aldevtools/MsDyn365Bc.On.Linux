@@ -259,7 +259,13 @@ services:
       # ~30-80s (R2R Merkle seeding + fast downloads), a 5s interval was
       # 7-15% of the whole wait. The OData /Company probe is cheap.
       interval: 2s
-      retries: 900            # 2s × 900 = 30 min after start_period
+      # At least 2s × 1800 = 60 min after start_period. A database that already
+      # holds a large app is slow to start: NST compiles the app's C# before it
+      # answers, which took about 30 min for a 34,000-file app on a 2027-01-01
+      # BC 29.0 run. The old limit of 900 marked such containers unhealthy
+      # seconds before they were ready. A caller that wants a shorter wait
+      # passes it to scripts/wait-for-bc-healthy.sh.
+      retries: ${BC_HEALTH_RETRIES:-1800}
       start_period: 60s
       timeout: 5s             # was 10s; the probe is cheap, fail fast
 
